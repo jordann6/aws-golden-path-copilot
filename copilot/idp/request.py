@@ -40,9 +40,19 @@ FIELDS = {
 }
 
 NAME = re.compile(r"[a-z]([a-z0-9-]{0,28}[a-z0-9])?")
-DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+DIGEST = re.compile(r"(?<![a-z0-9])sha256:[a-f0-9]{64}(?![a-z0-9])")
 IMAGE = re.compile(r"([a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9._-]+)+)(?::[a-z0-9._-]+)?"
-                   r"@(sha256:[a-f0-9]{64})")
+                   r"@(sha256:[a-f0-9]{64})(?![a-z0-9])")
+WORDS = {
+    "environment": {"dev": ("dev", "development"), "staging": ("staging", "stage"),
+                    "prod": ("prod", "production")},
+    "size": {size: (size,) for size in SIZES},
+    "visibility": {
+        "internal": ("internal", "internally", "private", "privately"),
+        "public": ("public", "publicly", "public-facing", "internet", "internet-facing",
+                   "external", "externally")},
+}
+NEGATIONS = ("not", "never", "no", "non", "without", "nor", "neither", "cannot", "instead")
 CLOUD_WORDS = re.compile(
     r"\b(aws|amazon|azure|microsoft|gcp|google|rds|aurora|ecs|fargate|cloud[ -]?sql|"
     r"cloud[ -]?run|container[ -]apps?|flexible[ -]server)\b")
@@ -75,6 +85,11 @@ def read_text(text: object) -> str:
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     if any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in text):
         raise Refused("request-text", "The request contains control characters.")
+    for word in re.findall(r"\w+", text):
+        if re.search(r"[A-Za-z]", word) and any(
+                unicodedata.name(c, "").startswith(("CYRILLIC", "GREEK")) for c in word):
+            raise Refused("request-text", "The request mixes look-alike letters from another "
+                          "alphabet into a word. Type it again in plain letters.")
     return text
 
 
@@ -142,12 +157,28 @@ def _name(value: str | None, text: str, what: str) -> str:
     return value
 
 
-def _stated(value: str | None, default: str, words: str, text: str, rule: str, ask: str) -> str:
-    """A riskier choice than the default counts only when the person wrote it."""
-    if value is None or value == default:
+def _own_words(text: str, names: tuple[str | None, ...]) -> list[str]:
+    """The person's words without image references, addresses and the names they
+    gave, so public.ecr.aws or a database called prod states nothing."""
+    text = re.sub(r"\S*\.\S*/\S*|\S*sha256:\S*", " ", text.lower().replace("\u2019", "'"))
+    return [w for w in re.findall(r"[a-z0-9'-]+", text) if w not in names]
+
+
+def _choice(field: str, value: str | None, words: list[str], default: str | None, ask: str) -> str:
+    """A choice counts only when the person wrote it and did not contradict it.
+    With nothing written, only the default is taken."""
+    stated = set()
+    for at, word in enumerate(words):
+        for option, spellings in WORDS[field].items():
+            if word in spellings:
+                stated.add(option)
+                near = words[max(0, at - 4):at] + words[at + 1:at + 5]
+                if any(w in NEGATIONS or w.endswith("n't") for w in near):
+                    raise Question(field, ask)
+    if not stated and default is not None and value in (None, default):
         return default
-    if not re.search(rf"\b({words})", text.lower()):
-        raise Question(rule, ask)
+    if stated != {value}:
+        raise Question(field, ask)
     return value
 
 
@@ -202,10 +233,10 @@ def check(raw: object, text: str, team: str, registry: str) -> Request:
                        "one should be requested, with its default settings?")
 
     name = _name(fields["name"], text, "database" if capability == "database" else "service")
-    environment = _stated(fields["environment"], "dev",
-                          "stag" if fields["environment"] == "staging" else "prod", text, "environment",
+    words = _own_words(text, (name, fields["database"]))
+    environment = _choice("environment", fields["environment"], words, "dev",
                           "Which environment is this for, dev, staging or prod?")
-    size = fields["size"] or "small"
+    size = _choice("size", fields["size"], words, "small", "Which size, small, medium or large?")
     if capability == "database":
         if fields["visibility"] == "public":
             raise Refused("public-database", "Databases are always private on this platform.")
@@ -214,10 +245,8 @@ def check(raw: object, text: str, team: str, registry: str) -> Request:
                            "database? Each needs its own request.")
         return Request("create", capability, name, environment, size)
 
-    if fields["visibility"] is None:
-        raise Question("visibility", "Should the service be internal or public?")
-    visibility = _stated(fields["visibility"], "internal", "public|internet|external|outside", text,
-                         "visibility", "Should the service be internal or public?")
+    visibility = _choice("visibility", fields["visibility"], words, None,
+                         "Should the service be internal or public?")
     database = fields["database"]
     if database is not None:
         database = _name(database, text, "database to bind")

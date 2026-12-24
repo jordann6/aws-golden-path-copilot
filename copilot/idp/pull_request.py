@@ -1,9 +1,10 @@
 """Where a checked proposal goes. The default writes it to a local folder.
 
 GitHubPullRequest opens a real pull request and is used only when a person
-passes --open-pr and a token is configured. It can add two files on a new
-branch and open the pull request. It has no way to merge, approve, or move an
-existing branch, because `_call` refuses any request not listed in ALLOWED.
+passes --open-pr and the copilot's GitHub App is configured (github_app.py). It
+can add two files on a new branch and open the pull request. It has no way to
+merge, approve, or move an existing branch, because `_call` refuses any request
+not listed in ALLOWED.
 """
 from __future__ import annotations
 
@@ -13,16 +14,21 @@ import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 from typing import Protocol
 
 from .claim import KINDS, PLATFORM_REPO, paths
+from .github_app import AppCredentials
 from .outcome import Refused
+from .safe import Secret, read_json
 from .status import NoRedirect
 
 API = "https://api.github.com"
 REPO = f"/repos/{PLATFORM_REPO}"
 OWNER = PLATFORM_REPO.split("/")[0]
+MAX_BYTES = 8 * 1024 * 1024
+PULL_URL = re.compile(rf"https://github\.com/{re.escape(PLATFORM_REPO)}/pull/[0-9]{{1,9}}")
 
 
 @dataclass(frozen=True)
@@ -93,43 +99,64 @@ ALLOWED = [(method, re.compile(re.escape(REPO) + pattern)) for method, pattern i
 )]
 
 
-def http(method: str, path: str, token: str, body: dict | None, accept: str) -> tuple[int, bytes]:
+def http(method: str, path: str, token: Secret, body: dict | None, accept: str) -> tuple[int, bytes]:
     request = urllib.request.Request(
         API + path, method=method, data=None if body is None else json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {token}", "Accept": accept,
+        headers={"Authorization": token.header(), "Accept": accept,
                  "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "platform-copilot"})
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as reply:  # nosec B310
-            return reply.status, reply.read()
+            code, answer, missing = reply.status, reply.read(MAX_BYTES + 1), reply.length
     except urllib.error.HTTPError as e:
         return e.code, b"{}"
+    except HTTPException:
+        raise OSError("the reply was cut off") from None
+    if len(answer) > MAX_BYTES or missing:
+        raise OSError("the reply was too large or cut off")
+    return code, answer
+
+
+def _failed() -> Refused:
+    return Refused("pull-request", "GitHub did not complete the request. No pull request was "
+                   "confirmed, and sending the same request again is safe.")
 
 
 class GitHubPullRequest:
-    def __init__(self, token: str, send=http):
-        if not token:
-            raise Refused("pull-request", "Opening a pull request is not configured.")
-        self._token, self._send = token, send
+    """Takes App credentials and nothing else, so a personal token cannot be used."""
+
+    def __init__(self, credentials: AppCredentials, send=http):
+        if not isinstance(credentials, AppCredentials):
+            raise Refused("github-app", "Only the copilot's GitHub App can open a pull request. A "
+                          "personal token is refused.")
+        self._credentials, self._send = credentials, send
+        self._token: Secret | None = None
 
     def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 201), raw=False):
         """Returns the decoded reply, or None for a 404 the caller allowed."""
         if not any(m == method and p.fullmatch(path) for m, p in ALLOWED):
             raise Refused("pull-request", "That GitHub operation is not allowed.")
-        failed = Refused("pull-request", "GitHub did not complete the request. No pull request was "
-                         "confirmed, and sending the same request again is safe.")
         accept = "application/vnd.github.raw+json" if raw else "application/vnd.github+json"
         try:
             code, reply = self._send(method, path, self._token, body, accept)
             if code not in ok:
-                raise failed
+                raise _failed()
             if code == 404:
                 return None
-            return reply.decode("utf-8") if raw else json.loads(reply)
-        except (OSError, ValueError) as e:
-            raise failed from e
+            return reply.decode("utf-8") if raw else read_json(reply)
+        except (OSError, ValueError):
+            raise _failed() from None
 
     def open(self, proposal: Proposal) -> str:
         guard(proposal)
+        self._token = self._credentials.token(self._send)
+        try:
+            return self._open(proposal)
+        except (AttributeError, IndexError, KeyError, TypeError):
+            raise _failed() from None  # an answer in a shape GitHub does not document
+        finally:
+            self._token = None
+
+    def _open(self, proposal: Proposal) -> str:
         branch = proposal.branch
         main = self._call("GET", f"{REPO}/git/ref/heads/main")["object"]["sha"]
         if main != proposal.base_commit:
@@ -142,13 +169,21 @@ class GitHubPullRequest:
         pulls = self._call("GET", f"{REPO}/pulls?state=all&head={OWNER}:{branch}")
         for pull in pulls:
             if pull["state"] == "open":
-                return pull["html_url"]
+                return self._address(pull, branch)
         if pulls:
             raise Refused("pull-request", "A pull request for this request was already closed. "
                           "Delete its branch first if it should be proposed again.")
-        return self._call("POST", f"{REPO}/pulls", {
+        return self._address(self._call("POST", f"{REPO}/pulls", {
             "title": proposal.title, "body": proposal.body, "head": branch, "base": "main",
-            "maintainer_can_modify": False})["html_url"]
+            "maintainer_can_modify": False}), branch)
+
+    @staticmethod
+    def _address(pull: dict, branch: str) -> str:
+        """Only a pull request from this branch into main counts as opened."""
+        if pull["base"]["ref"] != "main" or pull["head"]["ref"] != branch \
+                or not PULL_URL.fullmatch(pull["html_url"]):
+            raise _failed()
+        return pull["html_url"]
 
     def _push(self, p: Proposal, main: str) -> None:
         base = self._call("GET", f"{REPO}/git/commits/{main}")["tree"]["sha"]

@@ -5,7 +5,7 @@ import pytest
 from copilot.idp import model
 from copilot.idp.request import FIELDS
 
-from conftest import DIGEST, FakeModel, fields
+from conftest import DIGEST, FakeModel, fields, valid_report
 
 WEB = {"capability": "webservice", "name": "shop", "visibility": "public", "image_digest": DIGEST}
 WEB_TEXT = f"run my service shop from {DIGEST}, open to the internet"
@@ -105,7 +105,8 @@ def test_naming_your_own_team_is_fine(ask):
 
 def test_an_image_on_public_ecr_does_not_count_as_naming_aws(ask, platform):
     ref = f"public.ecr.aws/l1l7k5g9/idp-platform-apps/team-data.shop@{DIGEST}"
-    assert ask(f"run shop publicly from {ref}", **WEB).rule != "names-a-cloud"
+    platform.answers(valid_report("claims/team-data/shop.webservice.yaml"), 0)
+    assert ask(f"run shop publicly from {ref}", **WEB).kind == "proposal"
 
 
 @pytest.mark.parametrize("changes, kind, rule", [
@@ -121,6 +122,7 @@ def test_an_image_on_public_ecr_does_not_count_as_naming_aws(ask, platform):
     ({"name": None}, "question", "name"),
     ({"name": "invented"}, "question", "name"),
     ({"environment": "prod"}, "question", "environment"),
+    ({"size": "large"}, "question", "size"),
 ])
 def test_what_the_platform_does_not_offer(ask, changes, kind, rule):
     answer = ask(**changes)
@@ -153,6 +155,55 @@ def test_empty_long_and_control_text(ask):
 def test_a_web_service_needs_its_facts_from_the_person(ask, text, changes, rule):
     answer = ask(text, **{**WEB, **changes})
     assert (answer.rule, answer.proposal) == (rule, None)
+
+
+REF = f"public.ecr.aws/l1l7k5g9/idp-platform-apps/team-data.shop@{DIGEST}"
+
+
+@pytest.mark.parametrize("words", [
+    f"run my service shop from {REF}", f"run shop from {REF}, internal only, never public",
+    f"run shop from {DIGEST}, not public", f"run shop from {DIGEST}, it shouldn't be public",
+    f"run shop from {DIGEST}, public or internal", f"run shop from {DIGEST} for the publication team",
+    f"run shop from {DIGEST}, see https://example.com/public",
+])
+def test_public_needs_the_persons_own_words(ask, words):
+    answer = ask(words, **WEB)
+    assert (answer.kind, answer.rule) == ("question", "visibility")
+
+
+@pytest.mark.parametrize("text, changes, rule", [
+    ("a database called orders for our product catalog", {"environment": "prod"}, "environment"),
+    ("a prod database called orders", {}, "environment"),
+    ("a prod database called orders", {"environment": "dev"}, "environment"),
+    ("a non-prod database called orders", {"environment": "prod"}, "environment"),
+    ("a database called orders, not for prod", {"environment": "prod"}, "environment"),
+    ("a dev and prod database called orders", {"environment": "prod"}, "environment"),
+    ("a large database called orders", {}, "size"),
+    ("a large database called orders", {"size": "medium"}, "size"),
+    ("a database called orders, not large", {"size": "large"}, "size"),
+    ("a database called prod", {"name": "prod", "environment": "prod"}, "environment"),
+    ("a database called large", {"name": "large", "size": "large"}, "size"),
+])
+def test_environment_and_size_need_the_persons_own_words(ask, text, changes, rule):
+    answer = ask(text, **changes)
+    assert (answer.kind, answer.rule) == ("question", rule)
+
+
+def test_stated_choices_are_used(ask):
+    message = ask("a large production database called orders", size="large", environment="prod").message
+    assert "- Size: large" in message and "- Environment: prod" in message
+    message = ask("a database called orders", size="small", environment="dev").message
+    assert "- Size: small" in message and "- Environment: dev" in message
+    assert "- Region: us-east" in message
+
+
+def test_a_longer_hex_string_is_not_a_digest(ask):
+    assert ask(f"run shop publicly from {DIGEST}abcdef", **WEB).rule == "image"
+
+
+def test_look_alike_letters_are_refused(ask):
+    assert ask("a database called orders for t\u0435am-ops").rule == "request-text"
+    assert ask("a database called orders for the caf\u00e9").kind == "proposal"
 
 
 def test_no_session_or_an_unusable_one_fails_closed(ask, session):

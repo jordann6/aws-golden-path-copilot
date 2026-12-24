@@ -33,4 +33,6 @@ def test_known_totals():
 
 def test_unconfirmed_and_old_prices_say_so():
     text = estimate("gcp", "database", "small", date(2027, 6, 1)).text()
+    assert "It includes unconfirmed prices." in text.splitlines()[0]
+    assert "unconfirmed" not in estimate("aws", "database", "small").text()
     assert "unconfirmed estimate" in text and "need to be read again" in text

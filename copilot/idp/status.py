@@ -1,19 +1,21 @@
 """The only module that knows the status API.
 
 Contract: contracts/README.md in idp-platform (ADR-0030). The answer is data.
-It is checked against the schema, put into fixed sentences here, and never sent
-to the model.
+It is checked against the schema and the request, put into fixed sentences here,
+and never sent to the model.
 """
 from __future__ import annotations
 
-import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 
 from .contracts import matches
-from .outcome import Refused, clean
+from .outcome import Refused
+from .safe import Secret, read_json
 
 STALE_AFTER = timedelta(minutes=5)
 MAX_BYTES = 256 * 1024
@@ -30,40 +32,52 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http_get(url: str, token: str) -> tuple[int, bytes]:
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
+def http_get(url: str, token: Secret) -> tuple[int, bytes]:
+    request = urllib.request.Request(url, headers={"Authorization": token.header(),
                                                    "Accept": "application/json"})
+    # Plain http is only for this machine, so it never goes through a proxy.
+    handlers = [urllib.request.ProxyHandler({})] if url.startswith("http://") else []
     try:
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=15) as reply:  # nosec B310
-            return reply.status, reply.read(MAX_BYTES + 1)
+        with urllib.request.build_opener(NoRedirect, *handlers).open(request, timeout=15) as reply:  # nosec B310
+            body = reply.read(MAX_BYTES + 1)
+            if reply.length:
+                raise OSError("the reply was too large or cut off")
+            return reply.status, body
     except urllib.error.HTTPError as e:
         return e.code, b""
 
 
 class StatusClient:
     def __init__(self, base_url: str, token: str, get=http_get):
-        url = urllib.parse.urlsplit(base_url)
-        local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
-        if not token or not (local or (url.scheme == "https" and url.hostname)):
-            raise Refused("status", "The status service is not configured, so the state is unknown.")
-        self._base, self._token, self._get = base_url.rstrip("/"), token, get
+        try:
+            url = urllib.parse.urlsplit(base_url)
+            local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
+            plain = re.fullmatch(r"[A-Za-z0-9.:/_-]+", base_url)
+            if not plain or not (local or (url.scheme == "https" and url.hostname)):
+                raise ValueError
+            self._token = Secret(token)
+        except ValueError:
+            raise Refused("status", "The status service is not configured correctly, so the state "
+                          "is unknown.") from None
+        self._base, self._get = base_url.rstrip("/"), get
 
-    def service(self, team: str, name: str) -> dict:
+    def service(self, team: str, cloud: str, name: str) -> dict:
         unreadable = Refused("status", "The status service gave no usable answer, so the state is "
                              "unknown.")
         try:
             code, body = self._get(f"{self._base}/v1/teams/{team}/services/{name}", self._token)
-        except OSError as e:
-            raise unreadable from e
+        except (OSError, HTTPException, ValueError):
+            raise unreadable from None
         if code in ERRORS:
             raise Refused("status", ERRORS[code])
         if code != 200 or len(body) > MAX_BYTES:
             raise unreadable
         try:
-            answer = json.loads(body)
-        except ValueError as e:
-            raise unreadable from e
-        if not matches("status-service", answer) or (answer["team"], answer["name"]) != (team, name):
+            answer = read_json(body)
+        except ValueError:
+            raise unreadable from None
+        if not matches("status-service", answer) \
+                or (answer["team"], answer["cloud"], answer["name"]) != (team, cloud, name):
             raise unreadable
         return answer
 
@@ -105,12 +119,12 @@ def _signal(label: str, s: dict, now: datetime) -> str:
     if state not in ("unknown", "stale") and not _is_current(s["observedAt"], now):
         state = "stale"
     note = {"unknown": " (could not be read)", "stale": " (too old to rely on)"}.get(state, "")
-    return f"{label}: {state}{note}, reason {clean(s['reason'], 80) or 'none'}"
+    return f"{label}: {state}{note}"
 
 
 def describe(status: dict, now: datetime | None = None) -> str:
-    """Fixed sentences around checked values. Free text from the service is
-    cleaned, quoted and labelled as reported."""
+    """Fixed sentences around checked values. The service's own text (reasons,
+    messages, links) is never shown, because it could say anything."""
     now = now or datetime.now(timezone.utc)
     release = status["release"]
     lines = [_release(status, now),
@@ -120,6 +134,6 @@ def describe(status: dict, now: datetime | None = None) -> str:
     lines += [_signal(label, status["signals"][key], now) for key, label in
               (("gitops", "GitOps"), ("infrastructure", "Infrastructure"), ("health", "Health"),
                ("database", "Database")) if key in status["signals"]]
-    if release["message"]:
-        lines.append(f'Reported by the platform: "{clean(release["message"], 512)}"')
+    if release["state"] == "failed":
+        lines.append("The reason is in the service's status on the platform.")
     return "\n".join(lines)

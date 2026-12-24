@@ -55,7 +55,7 @@ class Adapter:
             if self.status is None:
                 raise Refused("status", "The status service is not configured, so the state is "
                               "unknown.")
-            return Answer("status", describe(self.status.service(session.team, request.name)))
+            return Answer("status", describe(self.status.service(session.team, cloud, request.name)))
         return self._propose(request, session, cloud, bool(re.search(r"\bapprov", text.lower())))
 
     def _propose(self, request: Request, session: Session, cloud: str, approval: bool) -> Answer:
@@ -94,7 +94,8 @@ def submit(answer: Answer, pull_requests: PullRequests) -> Answer:
 
 def _body(r: Request, s: Session, cloud: str, cost: str, report: Report, base: str) -> str:
     """Built only from checked values. The request text is never quoted."""
-    facts = [("Team", s.team), ("Requested by", s.user), ("Cloud", f"{cloud} (from the team)"),
+    facts = [("Team", s.team), ("Cloud", f"{cloud} (from the team)"),
+             ("Region", "us-east"),
              ("Size", r.size), ("Environment", r.environment), ("Cost center", s.cost_center)]
     if r.capability == "database":
         facts.append(("Deletion policy", "Retain, so the database and its cost stay until someone "
@@ -103,10 +104,13 @@ def _body(r: Request, s: Session, cloud: str, cost: str, report: Report, base: s
         facts += [("Image", r.image), ("Visibility", r.visibility), ("Database", r.database or "none"),
                   ("Health path", health_path(r)), ("Port", "8080"), ("Maximum instances", "1")]
     return "\n".join([
-        f"Requested through the platform copilot (IDP adapter {ADAPTER_VERSION}).", "",
+        f"Copilot-Requester: {s.user}",
+        f"Copilot-Adapter: {ADAPTER_VERSION}", "",
+        "The copilot checked the requester's GitHub sign-in. This line is the copilot's statement and "
+        "not proof.", "",
         *[f"- {k}: {v}" for k, v in facts], "",
         cost, "",
         f"scripts/validate-claim passed every check ({', '.join(report.checks)}) at platform commit "
         f"{base[:12]}. CI runs it again.", "",
         "Merging this pull request lets Argo CD create the resource and adds it to the catalog. "
-        "Closing it creates nothing. It needs a reviewer's approval on GitHub."])
+        "Closing it creates nothing. It needs a code owner's approval on GitHub."])

@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from copilot.idp.adapter import Adapter
 from copilot.idp.platform import Platform
@@ -134,3 +136,18 @@ def ask(platform, session):
         return Adapter(platform, client, status, validator_timeout=run.timeout).ask(text, who)
     run.timeout = 20
     return run
+
+
+@pytest.fixture(scope="session")
+def private_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def key_file(private_key, tmp_path):
+    path = tmp_path / "app.pem"
+    path.write_bytes(private_key.private_bytes(serialization.Encoding.PEM,
+                                               serialization.PrivateFormat.TraditionalOpenSSL,
+                                               serialization.NoEncryption()))
+    path.chmod(0o600)
+    return path

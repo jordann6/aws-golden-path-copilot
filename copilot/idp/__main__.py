@@ -13,6 +13,7 @@ import sys
 from .. import config
 from ..bedrock_client import get_client
 from .adapter import Adapter, Answer, submit
+from .github_app import AppCredentials
 from .outcome import Refused
 from .platform import Platform
 from .pull_request import DryRun, GitHubPullRequest
@@ -27,6 +28,16 @@ def _finish(answer: Answer) -> int:
     return EXIT[answer.kind]
 
 
+def _github() -> GitHubPullRequest:
+    if os.environ.get("IDP_GITHUB_TOKEN"):
+        raise Refused("github-app", "IDP_GITHUB_TOKEN is set. A ready-made token is refused, because it "
+                      "could carry a person's rights. Unset it and use the copilot's GitHub App.")
+    if not sys.stdin.isatty():
+        raise Refused("pull-request", "--open-pr needs a person at a terminal to confirm.")
+    return GitHubPullRequest(AppCredentials(os.environ.get("IDP_GITHUB_APP_ID", ""),
+                                            os.environ.get("IDP_GITHUB_APP_KEY", "")))
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="copilot.idp", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -35,15 +46,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--platform-dir", default=os.environ.get("IDP_PLATFORM_DIR"),
                    help="clean idp-platform checkout at main (default: IDP_PLATFORM_DIR)")
     p.add_argument("--open-pr", action="store_true",
-                   help="offer to open a real pull request (needs IDP_GITHUB_TOKEN)")
+                   help="offer to open a real pull request as the copilot's GitHub App")
     args = p.parse_args(argv)
     if not args.platform_dir:
         p.error("--platform-dir or IDP_PLATFORM_DIR is required")
 
     try:
         platform = Platform(args.platform_dir)
-        opener = GitHubPullRequest(os.environ.get("IDP_GITHUB_TOKEN", "")) if args.open_pr \
-            else DryRun(config.OUT_DIR / "idp")
+        opener = _github() if args.open_pr else DryRun(config.OUT_DIR / "idp")
         session = from_github(platform, args.team)
         url = os.environ.get("IDP_STATUS_URL")
         status = StatusClient(url, os.environ.get("IDP_STATUS_TOKEN", "")) if url else None
