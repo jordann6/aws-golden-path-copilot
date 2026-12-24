@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("request")
     p.add_argument("--team", help="which of your own teams this is for, when you are in several")
     p.add_argument("--platform-dir", default=os.environ.get("IDP_PLATFORM_DIR"),
-                   help="clean idp-platform checkout at main (default: IDP_PLATFORM_DIR)")
+                   help="idp-platform checkout whose HEAD is main (default: IDP_PLATFORM_DIR)")
     p.add_argument("--open-pr", action="store_true",
                    help="offer to open a real pull request as the copilot's GitHub App")
     args = p.parse_args(argv)
