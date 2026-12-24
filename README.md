@@ -62,6 +62,28 @@ held behind two deterministic gates:
 That connects two repos into one lifecycle: the dashboard says *what* is being
 wasted, and the copilot opens the reviewed PR that reclaims it.
 
+## Requests for idp-platform (`copilot/idp`)
+
+For [idp-platform](https://github.com/jordann6/idp-platform) the copilot writes no Terraform. The adapter turns a request into a pull request with one claim and its catalog entry, and the platform does the rest on AWS, Azure or GCP. Claude runs on Bedrock for all three, because it only fills in a short form. The team comes from your GitHub sign-in and the platform catalog, the cloud comes from the team, and every claim must pass the platform's own `scripts/validate-claim` first.
+
+```bash
+export IDP_PLATFORM_DIR=~/projects/idp-platform   # current main, with node, npm, kyverno and crossplane installed
+gh auth login
+python -m copilot.idp "a small database called orders" --team team-data
+python -m copilot.idp "status of orders-api" --team team-data
+```
+
+The first command shows the cost and writes the files to `out/idp` without contacting the platform repository. Add `--open-pr` to be asked whether to open the pull request, which the copilot's own GitHub App then does. The design is in [ADR-0001](docs/adr/0001-idp-adapter.md).
+
+### Known gaps of the Terraform flow
+
+Everything outside `copilot/idp` is the original demonstration. It still works as before and has these gaps, which the adapter does not share.
+
+- The web page has no sign-in, so anyone who can reach it can ask as any team.
+- The team and the approval flag are accepted from the caller, and the model can set both in its tool call.
+- The model can choose the address that waste findings are read from.
+- When OPA is missing or fails, a Python copy of the policy decides instead.
+
 ## Why it holds up
 
 The obvious question is "why an LLM instead of a Backstage form?" The form is
@@ -121,7 +143,7 @@ More examples: [`examples/requests.md`](examples/requests.md).
 
 | Path | What |
 |------|------|
-| `copilot/agent.py` | Bedrock tool-use loop (`AnthropicBedrockMantle`) |
+| `copilot/agent.py` | Bedrock tool-use loop (`AnthropicBedrock`) |
 | `copilot/tools.py` | Tool schemas the model calls + dispatch |
 | `copilot/catalog.py` | Golden-path catalog + the right-sizing engine |
 | `copilot/cost.py` | Cost estimate (Infracost if present, else static table) |
@@ -130,6 +152,8 @@ More examples: [`examples/requests.md`](examples/requests.md).
 | `modules/` | Vetted Terraform modules (rds, ecs-service, s3-bucket, ec2, image-builder) |
 | `policy/provision.rego` | OPA policy + fireable fixtures (`provision_test.rego`) |
 | `web/` | FastAPI chat surface |
+| `copilot/idp/` | Adapter that proposes idp-platform claims |
+| `data/idp-prices.yaml` | Prices behind the adapter's cost estimate, with source and date |
 
 ## FinOps rules the right-sizer encodes
 
@@ -163,8 +187,11 @@ the approval gate.
 | Env var | Default | Notes |
 |---------|---------|-------|
 | `AWS_REGION` | `us-east-1` | Bedrock region |
-| `BEDROCK_MODEL` | `anthropic.claude-sonnet-5` | `anthropic.` prefix required |
-| `GITOPS_REPO` | _(unset)_ | `owner/repo` for `--open-pr` |
+| `BEDROCK_MODEL` | `us.anthropic.claude-sonnet-4-6` | `anthropic.` is added when missing |
+| `GITOPS_REPO` | _(unset)_ | `owner/repo` for `--open-pr` of the Terraform flow. idp-platform is refused |
+| `IDP_PLATFORM_DIR` | _(unset)_ | idp-platform checkout. The adapter reads its HEAD commit and never its working files |
+| `IDP_GITHUB_APP_ID`, `IDP_GITHUB_APP_KEY` | _(unset)_ | For the adapter's `--open-pr`, the App's ID and the path of its private key, mode 600. A personal token is refused |
+| `IDP_STATUS_URL`, `IDP_STATUS_TOKEN` | _(unset)_ | Status API address and the team's token |
 
 ## Output is a PR, not an apply
 

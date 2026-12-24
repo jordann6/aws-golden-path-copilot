@@ -153,6 +153,8 @@ def _pr_body(intent: Intent, sizing: Sizing, cost: CostEstimate,
 def render(intent: Intent, sizing: Sizing, cost: CostEstimate, budget: BudgetResult,
            policy: PolicyResult, request_id: str, open_pr: bool = False) -> dict:
     """Write tfvars + a module call + PR body. Optionally open a real PR."""
+    if open_pr:
+        config.check_gitops_repo()
     config.OUT_DIR.mkdir(exist_ok=True)
     req = build_request(intent, sizing, budget)
 

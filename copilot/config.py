@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,3 +25,9 @@ MAX_TOKENS = int(os.environ.get("COPILOT_MAX_TOKENS", "4096"))
 
 # GitOps output
 GITOPS_REPO = os.environ.get("GITOPS_REPO", "")  # owner/repo for `gh pr create`
+
+
+def check_gitops_repo() -> None:
+    """idp-platform takes claims from copilot.idp only, never Terraform."""
+    if re.search(r"(^|[/:])jordann6/idp-platform(\.git)?/*$", GITOPS_REPO.strip().lower()):
+        raise ValueError("GITOPS_REPO is the platform repository. Use python -m copilot.idp for it.")
