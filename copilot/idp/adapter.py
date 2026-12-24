@@ -6,9 +6,7 @@
 from __future__ import annotations
 
 import re
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 
 from . import ADAPTER_VERSION, model, pricing
 from .claim import KINDS, health_path, paths, render
@@ -61,29 +59,23 @@ class Adapter:
         return self._propose(request, session, cloud, bool(re.search(r"\bapprov", text.lower())))
 
     def _propose(self, request: Request, session: Session, cloud: str, approval: bool) -> Answer:
-        base = self.platform.commit()
         claim, entity = paths(session.team, request.capability, request.name)
-        if self.platform.has(claim) or self.platform.has(entity):
+        existing = self.platform.claims(session.team)
+        if self.platform.has(claim) or self.platform.has(entity) \
+                or (KINDS[request.capability], request.name) in existing:
             raise Refused("already-exists", f"Your team already has a {request.capability} named "
                           f"{request.name}. This adapter does not change existing resources.")
-        if request.database and not self.platform.has(paths(session.team, "database", request.database)[0]):
+        if request.database and (KINDS["database"], request.database) not in existing:
             raise Question("database", f"Your team has no database named {request.database} on main. "
                            "Which existing database should the service use?")
         files = render(request, session, cloud)
-        with tempfile.TemporaryDirectory(prefix="idp-claim-") as folder:
-            tree = Path(folder)
-            for path, content in files.items():
-                (tree / path).parent.mkdir(parents=True, exist_ok=True)
-                (tree / path).write_text(content, encoding="utf-8")
-            report = validate(self.platform, session.team, tree, claim, self.validator_timeout)
-        if self.platform.commit() != base:
-            raise Refused("platform-checkout", "The platform checkout changed during the check. Send "
-                          "the request again.")
+        report = validate(self.platform, session.team, files, claim, self.validator_timeout)
         cost = pricing.estimate(cloud, request.capability, request.size).text()
         proposal = Proposal(
             team=session.team, capability=request.capability, name=request.name, files=files,
             title=f"{KINDS[request.capability]} {request.name} for {session.team}",
-            body=_body(request, session, cloud, cost, report, base), base_commit=base,
+            body=_body(request, session, cloud, cost, report, self.platform.commit),
+            base_commit=self.platform.commit,
             validated=digest(files))
         message = f"{proposal.title}\n\n{proposal.body}"
         return Answer("proposal", f"{message}\n\n{APPROVAL_NOTE}" if approval else message,

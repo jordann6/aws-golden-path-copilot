@@ -69,6 +69,7 @@ class FakePlatform(Platform):
         file.chmod(mode)
         git(self.path, "add", "-A")
         git(self.path, "commit", "-qm", "x", "--allow-empty")
+        self.pin()
 
     def validator(self, script):
         self.write("scripts/validate-claim", "#!/bin/sh\n" + script, 0o755)
@@ -82,6 +83,7 @@ class FakePlatform(Platform):
 def template(tmp_path_factory):
     root = tmp_path_factory.mktemp("platform")
     git(root, "init", "-q")
+    git(root, "commit", "-qm", "x", "--allow-empty")
     p = FakePlatform(root)
     p.write("backstage/catalog/groups.yaml", GROUPS)
     p.write("backstage/catalog/users.yaml", USERS)

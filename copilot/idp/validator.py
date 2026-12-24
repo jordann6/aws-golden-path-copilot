@@ -1,28 +1,33 @@
 """The only module that knows how scripts/validate-claim is called.
 
 Contract: contracts/README.md in idp-platform (ADR-0030). One result lets a
-claim through, which is exit 0 with every named check passed. Everything else
-is a refusal, including output this module does not recognize.
+claim through, which is exit 0, result valid and every named check passed.
+Everything else is a refusal, including valid-offline and any output this
+module does not recognize.
+
+The validator runs from a fresh copy of the platform's commit, never from the
+checkout's own files.
 """
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from .contracts import matches
 from .outcome import Refused, clean
 from .platform import Platform
+from .safe import child_env, read_json
 
 CHECKS = ("parse", "schema", "context", "pairing", "policy", "image-signature")
 RESULTS = {0: "valid", 1: "refused", 2: "error"}
 TIMEOUT_SECONDS = 300
-# The validator runs other tools. It gets what they need and none of our tokens.
-ENVIRONMENT = ("PATH", "HOME", "TMPDIR", "LANG", "DOCKER_HOST", "CROSSPLANE_SCHEMA_CACHE",
-               "SSL_CERT_FILE", "HTTPS_PROXY", "NO_PROXY")
+MAX_OUTPUT = 1024 * 1024
+# The lock file in the same commit pins every package by its hash.
+INSTALL = ("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline")
 
 
 @dataclass(frozen=True)
@@ -35,35 +40,45 @@ def _not_judged(why: str) -> Refused:
                    "refused. This is not a judgement about the request.")
 
 
-def _run(command: list[str], tree: Path, timeout: float) -> tuple[int, str]:
-    env = {k: os.environ[k] for k in ENVIRONMENT if k in os.environ}
+def _run(command: tuple[str, ...], folder: Path, timeout: float) -> tuple[int, bytes]:
     try:
-        process = subprocess.Popen(command, cwd=tree, env=env, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL,
+                                   env=child_env("DOCKER_HOST", "CROSSPLANE_SCHEMA_CACHE"),
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
-    except OSError as e:
-        raise _not_judged("the validator could not be started") from e
+    except OSError:
+        raise _not_judged(f"{Path(command[0]).name} could not be started") from None
     try:
         out, _ = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as e:
+    except subprocess.TimeoutExpired:
         # The tools it started hold the pipe open, so the whole group goes.
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-        raise _not_judged("the validator timed out") from e
-    return process.returncode, out.decode("utf-8", "replace")
+        raise _not_judged(f"{Path(command[0]).name} timed out") from None
+    return process.returncode, out
 
 
-def validate(platform: Platform, team: str, tree: Path, claim: str,
+def validate(platform: Platform, team: str, files: dict[str, str], claim: str,
              timeout: float = TIMEOUT_SECONDS) -> Report:
-    """Judges one claim in `tree`, which also holds its catalog entity."""
-    script = platform.path / "scripts" / "validate-claim"
-    if not script.is_file():
-        raise _not_judged("the validator is missing from the platform checkout")
-    code, out = _run([str(script), "--team", team, "--output", "json", claim], tree, timeout)
+    """Judges one claim. `files` holds it and its catalog entity."""
+    if not platform.has("scripts/validate-claim"):
+        raise _not_judged("the platform commit has no validator")
+    with tempfile.TemporaryDirectory(prefix="idp-claim-") as folder:
+        rules, tree = Path(folder).resolve() / "platform", Path(folder).resolve() / "request"
+        platform.export(rules)
+        if platform.has("tests/package-lock.json"):
+            code, _ = _run(INSTALL, rules / "tests", timeout)
+            if code != 0:
+                raise _not_judged("the validator's packages could not be installed")
+        for path, content in files.items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_text(content, encoding="utf-8")
+        code, out = _run((str(rules / "scripts/validate-claim"), "--team", team, "--output", "json",
+                          claim), tree, timeout)
     try:
-        report = json.loads(out)
-    except ValueError as e:
-        raise _not_judged("the validator's output was not readable") from e
+        report = read_json(out) if len(out) <= MAX_OUTPUT else None
+    except ValueError:
+        raise _not_judged("the validator's output was not readable") from None
     if not matches("validate-claim", report) or report["result"] != RESULTS.get(code) \
             or report["files"] != [claim]:
         raise _not_judged("the validator's output did not match its contract")

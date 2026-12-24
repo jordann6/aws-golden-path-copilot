@@ -57,7 +57,7 @@ def answer(ask):
 
 @pytest.fixture
 def github(platform, answer):
-    return FakeGitHub(platform.commit())
+    return FakeGitHub(platform.commit)
 
 
 def test_dry_run_writes_the_files_and_the_text(answer, tmp_path):

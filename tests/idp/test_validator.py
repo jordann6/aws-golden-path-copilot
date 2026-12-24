@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import time
 
 import pytest
@@ -107,12 +108,34 @@ def test_a_hung_validator_is_stopped_with_its_children(ask, platform):
     assert time.monotonic() - start < 10
 
 
-def test_a_dirty_platform_checkout_is_refused(ask, platform):
-    (platform.path / "policies").mkdir()
-    (platform.path / "policies/loose.yaml").write_text("x")
-    assert ask().rule == "platform-checkout"
+def test_valid_offline_is_refused(ask, platform, monkeypatch):
+    # Also once the schema copy knows this result, so the schema is bypassed.
+    from copilot.idp import validator
+    report = with_check("image-signature", "skipped", "valid-offline")
+    platform.answers(report, 0)
+    assert ask().rule == "validate-claim"
+    monkeypatch.setattr(validator, "matches", lambda *a: True)
+    assert ask().rule == "validate-claim"
+    platform.answers({**valid_report(CLAIM), "result": "valid-offline"}, 0)
+    assert ask().rule == "validate-claim"
 
 
-def test_an_existing_claim_is_never_replaced(ask, platform):
-    platform.write(CLAIM, "x")
-    assert ask().rule == "already-exists"
+def test_repeated_keys_and_deep_nesting_are_refused(ask, platform):
+    text = json.dumps(valid_report(CLAIM))
+    platform.answers('{"result": "refused", ' + text[1:], 0)
+    assert ask().rule == "validate-claim"
+    platform.answers("[" * 100_000, 0)
+    assert ask().rule == "validate-claim"
+
+
+def test_the_validators_packages_are_installed_from_the_lock_file(ask, platform, tmp_path, monkeypatch):
+    npm = tmp_path / "bin/npm"
+    npm.parent.mkdir()
+    npm.write_text(f'#!/bin/sh\necho "$*" > {tmp_path}/npm\ntest -f package-lock.json\n')
+    npm.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{npm.parent}:{os.environ['PATH']}")
+    platform.write("tests/package-lock.json", "{}")
+    assert ask().kind == "proposal"
+    assert (tmp_path / "npm").read_text().startswith("ci --ignore-scripts")
+    npm.write_text("#!/bin/sh\nexit 1\n")
+    assert ask().rule == "validate-claim"
