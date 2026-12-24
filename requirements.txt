@@ -1,6 +1,7 @@
 # Core
 anthropic[bedrock]>=0.69
 pyyaml>=6.0
+jsonschema>=4.18  # contract checks in copilot/idp
 
 # Web surface (optional)
 fastapi>=0.110

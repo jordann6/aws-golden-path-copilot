@@ -1,0 +1,13 @@
+# Settings of the IDP adapter that the platform catalog does not hold yet.
+
+# The cost center each team bills to. The catalog has no field for it, and
+# admission only opens cc-1001 (restrict-cost-centers in idp-platform). A team
+# missing here cannot request anything.
+cost_centers:
+  team-demo: cc-1001
+  team-data: cc-1001
+  team-ops: cc-1001
+
+# Where the platform's own CI publishes images. The alias is the public ECR
+# name written in idp-platform's deploy template and is not a secret.
+image_registry: public.ecr.aws/l1l7k5g9/idp-platform-apps

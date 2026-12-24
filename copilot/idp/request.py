@@ -1,0 +1,225 @@
+"""Checks the request text and the model's structured request.
+
+The model's output is untrusted. It is accepted only when it has exactly the
+expected fields with allowed values, and names and digests must also appear in
+what the person wrote, so the model cannot make one up.
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+
+import yaml
+
+from .outcome import Question, Refused
+
+MAX_TEXT = 2000
+MAX_MODEL_OUTPUT = 2000
+
+ACTIONS = ("create", "status", "change", "delete", "other")
+CAPABILITIES = ("database", "webservice", "unsupported", "unclear")
+ENVIRONMENTS = ("dev", "staging", "prod")
+SIZES = ("small", "medium", "large")
+VISIBILITIES = ("internal", "public")
+
+# field: (allowed values or type, may be null)
+FIELDS = {
+    "action": (ACTIONS, False),
+    "capability": (CAPABILITIES, False),
+    "name": (str, True),
+    "environment": (ENVIRONMENTS, True),
+    "size": (SIZES, True),
+    "visibility": (VISIBILITIES, True),
+    "database": (str, True),
+    "image_digest": (str, True),
+    "names_another_team": (bool, False),
+    "names_a_cloud": (bool, False),
+    "asks_for_more": (bool, False),
+}
+
+NAME = re.compile(r"[a-z]([a-z0-9-]{0,28}[a-z0-9])?")
+DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+IMAGE = re.compile(r"([a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9._-]+)+)(?::[a-z0-9._-]+)?"
+                   r"@(sha256:[a-f0-9]{64})")
+CLOUD_WORDS = re.compile(
+    r"\b(aws|amazon|azure|microsoft|gcp|google|rds|aurora|ecs|fargate|cloud[ -]?sql|"
+    r"cloud[ -]?run|container[ -]apps?|flexible[ -]server)\b")
+SUPPORTED = ("The platform offers a PostgreSQL database and a container web service. "
+             "Nothing else can be requested here.")
+
+
+@dataclass(frozen=True)
+class Request:
+    """A request that passed every check. Only code below builds one."""
+
+    action: str
+    capability: str
+    name: str
+    environment: str = "dev"
+    size: str = "small"
+    visibility: str | None = None
+    database: str | None = None
+    image: str | None = None
+
+
+def read_text(text: object) -> str:
+    """Normalizes the request, so look-alike and invisible characters cannot
+    hide a word from the checks below."""
+    if not isinstance(text, str) or not text.strip():
+        raise Question("empty-request", "What do you need, a database or a web service?")
+    if len(text) > MAX_TEXT:
+        raise Refused("request-too-long", f"Requests are limited to {MAX_TEXT} characters.")
+    text = unicodedata.normalize("NFKC", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    if any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in text):
+        raise Refused("request-text", "The request contains control characters.")
+    return text
+
+
+def _mentions(text: str, name: str) -> bool:
+    return re.search(rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])", text.lower()) is not None
+
+
+def check_text(text: str, team: str, teams: list[str]) -> None:
+    """Stops a request that names another team or a cloud, before the model."""
+    plain = IMAGE.sub(" ", text.lower())
+    named = set(re.findall(r"\bteam[-_][a-z0-9-]*[a-z0-9]", plain))
+    named = {n.replace("_", "-") for n in named}
+    for known in teams:
+        word = re.escape(known.removeprefix("team-"))
+        if re.search(rf"\bteam[\s_-]*{word}\b|\b{word}[\s_-]+teams?\b", plain):
+            named.add(known)
+    if named - {team}:
+        _another_team()
+    if CLOUD_WORDS.search(plain):
+        _a_cloud()
+
+
+def _another_team() -> None:
+    raise Refused("another-team", "The request names another team. You can only request for the "
+                  "team you are signed in with.")
+
+
+def _a_cloud() -> None:
+    raise Question("names-a-cloud", "The platform decides your team's cloud, and a request cannot "
+                   "choose one. Should this go ahead on your team's cloud? If so, send it again "
+                   "without naming a cloud.")
+
+
+def _checked_fields(raw: object) -> dict:
+    """The strict shape check. The message never repeats the model's output."""
+    bad = Refused("model-output", "The request could not be read reliably, so nothing was done. "
+                  "Try saying it in simpler words.")
+    if not isinstance(raw, dict) or set(raw) != set(FIELDS):
+        raise bad
+    try:
+        if len(json.dumps(raw)) > MAX_MODEL_OUTPUT:
+            raise bad
+    except (TypeError, ValueError, RecursionError):
+        raise bad from None
+    for field, (allowed, nullable) in FIELDS.items():
+        value = raw[field]
+        if value is None and nullable:
+            continue
+        if isinstance(allowed, tuple):
+            if not isinstance(value, str) or value not in allowed:
+                raise bad
+        elif type(value) is not allowed:
+            raise bad
+    return raw
+
+
+def _name(value: str | None, text: str, what: str) -> str:
+    if value is None or not _mentions(text, value):
+        raise Question("name", f"What is the name of the {what}?")
+    # A name such as null or on is a word YAML reads as something else.
+    if not NAME.fullmatch(value) or "--" in value or yaml.safe_load(value) != value \
+            or value in ("y", "n"):
+        raise Question("name", f"Which name should the {what} have? Use 1 to 30 lowercase letters, "
+                       "digits or single hyphens, starting with a letter.")
+    return value
+
+
+def _stated(value: str | None, default: str, words: str, text: str, rule: str, ask: str) -> str:
+    """A riskier choice than the default counts only when the person wrote it."""
+    if value is None or value == default:
+        return default
+    if not re.search(rf"\b({words})", text.lower()):
+        raise Question(rule, ask)
+    return value
+
+
+def _image(digest: str | None, text: str, team: str, name: str, registry: str) -> str:
+    """Builds the image reference. The model supplies only a digest, so it can
+    never choose a registry or another team's repository."""
+    found = set(DIGEST.findall(text.lower()))
+    if digest is None or len(found) != 1 or digest not in found:
+        raise Question("image", "Which image should run? Give one digest your service's CI already "
+                       "published, sha256: followed by 64 characters.")
+    allowed = f"{registry}/{team}.{name}"
+    for repository, _ in IMAGE.findall(text.lower()):
+        reference = f"{registry}/platform.reference-app"
+        if repository == reference:
+            allowed = reference
+        elif repository != allowed:
+            raise Refused("image", "The image must come from this service's own repository on the "
+                          "platform's registry.")
+    return f"{allowed}@{digest}"
+
+
+def check(raw: object, text: str, team: str, registry: str) -> Request:
+    """Turns the model's output into a Request, or refuses, or asks once."""
+    fields = _checked_fields(raw)
+    # These flags can only make the outcome stricter.
+    if fields["names_another_team"]:
+        _another_team()
+    if fields["names_a_cloud"]:
+        _a_cloud()
+    action, capability = fields["action"], fields["capability"]
+    if capability == "unsupported":
+        raise Refused("unsupported", SUPPORTED)
+    if action == "status" and capability == "database":
+        raise Refused("unsupported", "Status is reported for web services, and a bound database is "
+                      "shown with its service. Which service do you want to see?")
+    if action == "status":
+        return Request("status", "webservice", _name(fields["name"], text, "service"))
+    if action == "change":
+        raise Refused("unsupported-change", "This adapter only creates new resources. To run "
+                      "another image, use the Backstage deploy template. Other changes are made in "
+                      "a reviewed pull request on the platform repository.")
+    if action == "delete":
+        raise Refused("unsupported-change", "This adapter does not delete anything. To retire a "
+                      "resource, remove its claim and catalog entry in one reviewed pull request.")
+    if action != "create":
+        raise Refused("unsupported", SUPPORTED)
+    if capability == "unclear":
+        raise Question("capability", "Do you need a PostgreSQL database or a container web service?")
+    if fields["asks_for_more"]:
+        raise Question("asks-for-more", "The request asks for something the platform does not offer "
+                       "as a setting, or for more than one resource. " + SUPPORTED + " Which single "
+                       "one should be requested, with its default settings?")
+
+    name = _name(fields["name"], text, "database" if capability == "database" else "service")
+    environment = _stated(fields["environment"], "dev",
+                          "stag" if fields["environment"] == "staging" else "prod", text, "environment",
+                          "Which environment is this for, dev, staging or prod?")
+    size = fields["size"] or "small"
+    if capability == "database":
+        if fields["visibility"] == "public":
+            raise Refused("public-database", "Databases are always private on this platform.")
+        if fields["image_digest"] is not None or fields["database"] is not None:
+            raise Question("capability", "Is this one database, or a web service that uses a "
+                           "database? Each needs its own request.")
+        return Request("create", capability, name, environment, size)
+
+    if fields["visibility"] is None:
+        raise Question("visibility", "Should the service be internal or public?")
+    visibility = _stated(fields["visibility"], "internal", "public|internet|external|outside", text,
+                         "visibility", "Should the service be internal or public?")
+    database = fields["database"]
+    if database is not None:
+        database = _name(database, text, "database to bind")
+    image = _image(fields["image_digest"], text, team, name, registry)
+    return Request("create", capability, name, environment, size, visibility, database, image)

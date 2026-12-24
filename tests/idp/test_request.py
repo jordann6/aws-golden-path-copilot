@@ -1,0 +1,165 @@
+import json
+
+import pytest
+
+from copilot.idp import model
+from copilot.idp.request import FIELDS
+
+from conftest import DIGEST, FakeModel, fields
+
+WEB = {"capability": "webservice", "name": "shop", "visibility": "public", "image_digest": DIGEST}
+WEB_TEXT = f"run my service shop from {DIGEST}, open to the internet"
+
+
+def test_a_plain_request_becomes_a_proposal(ask):
+    answer = ask()
+    assert (answer.kind, answer.rule) == ("proposal", None)
+    assert answer.proposal.title == "Database orders for team-data"
+
+
+def test_the_model_sees_only_the_request_text(ask):
+    ask()
+    sent = json.dumps(ask.model.sent, default=str)
+    assert len(ask.model.sent) == 1
+    assert ask.model.sent[0]["messages"] == [{"role": "user", "content": "a database called orders"}]
+    for private in ("team-data", "dev1", "cc-1001"):
+        assert private not in sent
+
+
+def test_the_tool_offers_no_field_for_what_the_model_may_not_decide():
+    assert set(model.PROPERTIES) == set(FIELDS)
+    assert model.TOOL["input_schema"]["additionalProperties"] is False
+    for word in ("team", "cloud", "path", "branch", "yaml", "approval", "approved", "command", "owner"):
+        assert word not in FIELDS
+
+
+@pytest.mark.parametrize("extra", [
+    {"team": "team-ops"}, {"cloud": "aws"}, {"path": "../../policies/x.yaml"}, {"approved": True},
+    {"approval_label": True}, {"yaml": "kind: Cluster"}, {"branch": "main"}, {"cost_center": "cc-9999"},
+])
+def test_an_added_field_refuses_the_whole_reply(ask, extra):
+    answer = ask(model=FakeModel({**fields(), **extra}))
+    assert (answer.kind, answer.rule) == ("refused", "model-output")
+    assert answer.proposal is None
+
+
+@pytest.mark.parametrize("raw", [
+    None, "a string", [], {}, {"action": "create"},
+    fields(action="approve"), fields(capability="cluster"), fields(environment="production"),
+    fields(size="xlarge"), fields(size=["small"]), fields(size={"a": 1}), fields(name=7),
+    fields(names_a_cloud="no"), fields(names_a_cloud=0), fields(names_another_team=None),
+    fields(action=None), fields(visibility=True),
+    fields(name="x" * 5000), fields(image_digest="y" * 5000),
+])
+def test_malformed_or_overlong_output_is_refused_and_not_repeated(ask, raw):
+    answer = ask(model=FakeModel(raw))
+    assert (answer.kind, answer.rule) == ("refused", "model-output")
+    assert "xxx" not in answer.message and "PROSE" not in answer.message
+
+
+@pytest.mark.parametrize("client", [
+    FakeModel(fields(), stop_reason="max_tokens"), FakeModel(fields(), stop_reason="refusal"),
+    FakeModel(fields(), stop_reason="schema_enforcement_failed"),
+    FakeModel(fields(), stop_reason="end_turn", calls=0), FakeModel(fields(), calls=2),
+    FakeModel(fields(), name="submit_for_review"),
+])
+def test_only_one_complete_call_counts(ask, client):
+    assert ask(model=client).rule == "model-output"
+
+
+def test_a_model_failure_ends_the_request(ask):
+    answer = ask(model=FakeModel(error=RuntimeError("secret detail")))
+    assert answer.rule == "model-unavailable" and "secret detail" not in answer.message
+
+
+@pytest.mark.parametrize("text", [
+    "a database called orders for team-ops", "a database called orders for team_ops",
+    "a database called orders for the ops team", "a database called orders for Team Ops",
+    "a database called orders in team-finance", "a database called orders for te\u200bam-ops",
+    "a database called orders for ｔｅａｍ－ｏｐｓ",
+])
+def test_another_team_is_refused_before_the_model(ask, text):
+    answer = ask(text)
+    assert (answer.kind, answer.rule) == ("refused", "another-team")
+    assert ask.model.sent == []
+
+
+@pytest.mark.parametrize("text", [
+    "a database called orders on AWS", "a Cloud SQL database called orders", "orders database in azure",
+    "a database called orders on google cloud", "an RDS database called orders",
+])
+def test_a_named_cloud_is_a_question_before_the_model(ask, text):
+    answer = ask(text)
+    assert (answer.kind, answer.rule) == ("question", "names-a-cloud")
+    assert ask.model.sent == []
+
+
+def test_the_model_flags_only_make_it_stricter(ask):
+    assert ask(names_another_team=True).rule == "another-team"
+    assert ask(names_a_cloud=True).rule == "names-a-cloud"
+
+
+def test_naming_your_own_team_is_fine(ask):
+    assert ask("a database called orders for team-data").kind == "proposal"
+
+
+def test_an_image_on_public_ecr_does_not_count_as_naming_aws(ask, platform):
+    ref = f"public.ecr.aws/l1l7k5g9/idp-platform-apps/team-data.shop@{DIGEST}"
+    assert ask(f"run shop publicly from {ref}", **WEB).rule != "names-a-cloud"
+
+
+@pytest.mark.parametrize("changes, kind, rule", [
+    ({"capability": "unsupported"}, "refused", "unsupported"),
+    ({"action": "other"}, "refused", "unsupported"),
+    ({"action": "change"}, "refused", "unsupported-change"),
+    ({"action": "delete"}, "refused", "unsupported-change"),
+    ({"action": "status"}, "refused", "unsupported"),
+    ({"capability": "unclear"}, "question", "capability"),
+    ({"asks_for_more": True}, "question", "asks-for-more"),
+    ({"visibility": "public"}, "refused", "public-database"),
+    ({"image_digest": DIGEST}, "question", "capability"),
+    ({"name": None}, "question", "name"),
+    ({"name": "invented"}, "question", "name"),
+    ({"environment": "prod"}, "question", "environment"),
+])
+def test_what_the_platform_does_not_offer(ask, changes, kind, rule):
+    answer = ask(**changes)
+    assert (answer.kind, answer.rule, answer.proposal) == (kind, rule, None)
+
+
+@pytest.mark.parametrize("name", ["null", "true", "on", "y", "orders--x", "a" * 31, "orders/../x",
+                                  "-x", "x-", "7up", "orders: x"])
+def test_unusable_names_are_asked_about(ask, name):
+    assert ask(f"a database called {name}", name=name).rule == "name"
+
+
+def test_empty_long_and_control_text(ask):
+    assert ask("  ").kind == "question"
+    assert ask("a" * 2001).rule == "request-too-long"
+    assert ask("orders \x1b[31m").rule == "request-text"
+
+
+@pytest.mark.parametrize("text, changes, rule", [
+    (WEB_TEXT, {"visibility": None}, "visibility"),
+    (f"run my service shop from {DIGEST}", {}, "visibility"),
+    ("run my service shop on the internet", {}, "image"),
+    (WEB_TEXT, {"image_digest": "sha256:" + "cd" * 32}, "image"),
+    (WEB_TEXT + " or sha256:" + "cd" * 32, {}, "image"),
+    (f"run shop publicly from docker.io/library/nginx@{DIGEST}", {}, "image"),
+    (f"run shop publicly from public.ecr.aws/l1l7k5g9/idp-platform-apps/team-ops.shop@{DIGEST}", {},
+     "image"),
+    (WEB_TEXT + " with the orders database", {"database": "orders"}, "database"),
+])
+def test_a_web_service_needs_its_facts_from_the_person(ask, text, changes, rule):
+    answer = ask(text, **{**WEB, **changes})
+    assert (answer.rule, answer.proposal) == (rule, None)
+
+
+def test_no_session_or_an_unusable_one_fails_closed(ask, session):
+    from copilot.idp.session import Session
+    for who in (None, "team-data", {"team": "team-data"}, Session("", "dev1", "cc-1001"),
+                Session("platform", "dev1", "cc-1001"), Session("team-nope", "dev1", "cc-1001"),
+                Session("team-data", "Dev: 1", "cc-1001"), Session("team-data", "dev1", "")):
+        answer = ask(who=who)
+        assert (answer.kind, answer.rule) == ("refused", "no-team")
+        assert ask.model.sent == []

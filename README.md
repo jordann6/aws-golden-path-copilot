@@ -62,6 +62,19 @@ held behind two deterministic gates:
 That connects two repos into one lifecycle: the dashboard says *what* is being
 wasted, and the copilot opens the reviewed PR that reclaims it.
 
+## Requests for idp-platform (`copilot/idp`)
+
+For [idp-platform](https://github.com/jordann6/idp-platform) the copilot writes no Terraform. The adapter turns a request into a pull request with one claim and its catalog entry, and the platform does the rest on AWS, Azure or GCP. Claude runs on Bedrock for all three, because it only fills in a short form. The team comes from your GitHub sign-in and the platform catalog, the cloud comes from the team, and every claim must pass the platform's own `scripts/validate-claim` first.
+
+```bash
+export IDP_PLATFORM_DIR=~/projects/idp-platform   # clean checkout at main, tools of validate-claim installed
+gh auth login
+python -m copilot.idp "a small database called orders" --team team-data
+python -m copilot.idp "status of orders-api" --team team-data
+```
+
+The first command shows the cost and writes the files to `out/idp` without contacting the platform repository. Add `--open-pr` to be asked whether to open the pull request. The design is in [ADR-0001](docs/adr/0001-idp-adapter.md).
+
 ## Why it holds up
 
 The obvious question is "why an LLM instead of a Backstage form?" The form is
@@ -130,6 +143,8 @@ More examples: [`examples/requests.md`](examples/requests.md).
 | `modules/` | Vetted Terraform modules (rds, ecs-service, s3-bucket, ec2, image-builder) |
 | `policy/provision.rego` | OPA policy + fireable fixtures (`provision_test.rego`) |
 | `web/` | FastAPI chat surface |
+| `copilot/idp/` | Adapter that proposes idp-platform claims |
+| `data/idp-prices.yaml` | Prices behind the adapter's cost estimate, with source and date |
 
 ## FinOps rules the right-sizer encodes
 
@@ -165,6 +180,9 @@ the approval gate.
 | `AWS_REGION` | `us-east-1` | Bedrock region |
 | `BEDROCK_MODEL` | `anthropic.claude-sonnet-5` | `anthropic.` prefix required |
 | `GITOPS_REPO` | _(unset)_ | `owner/repo` for `--open-pr` |
+| `IDP_PLATFORM_DIR` | _(unset)_ | Clean idp-platform checkout the adapter reads rules from |
+| `IDP_GITHUB_TOKEN` | _(unset)_ | Token for the adapter's `--open-pr`, contents and pull requests on idp-platform only |
+| `IDP_STATUS_URL`, `IDP_STATUS_TOKEN` | _(unset)_ | Status API address and the team's token |
 
 ## Output is a PR, not an apply
 

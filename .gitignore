@@ -26,3 +26,4 @@ kubeconfig
 .checkov.json
 infracost.json
 out/*.sh
+out/idp/
