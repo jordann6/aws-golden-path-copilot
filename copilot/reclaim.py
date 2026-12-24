@@ -180,6 +180,8 @@ def render(rems: list[Remediation], request_id: str | None = None,
            open_pr: bool = False) -> dict:
     """Write a cleanup PR body + a runnable (never auto-run) script to out/."""
     request_id = request_id or f"reclaim-{uuid.uuid4().hex[:8]}"
+    if open_pr:
+        config.check_gitops_repo()
     config.OUT_DIR.mkdir(exist_ok=True)
 
     actionable = [r for r in rems if not r.blocked]

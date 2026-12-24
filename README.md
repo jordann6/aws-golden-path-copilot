@@ -75,6 +75,15 @@ python -m copilot.idp "status of orders-api" --team team-data
 
 The first command shows the cost and writes the files to `out/idp` without contacting the platform repository. Add `--open-pr` to be asked whether to open the pull request. The design is in [ADR-0001](docs/adr/0001-idp-adapter.md).
 
+### Known gaps of the Terraform flow
+
+Everything outside `copilot/idp` is the original demonstration. It still works as before and has these gaps, which the adapter does not share.
+
+- The web page has no sign-in, so anyone who can reach it can ask as any team.
+- The team and the approval flag are accepted from the caller, and the model can set both in its tool call.
+- The model can choose the address that waste findings are read from.
+- When OPA is missing or fails, a Python copy of the policy decides instead.
+
 ## Why it holds up
 
 The obvious question is "why an LLM instead of a Backstage form?" The form is
@@ -134,7 +143,7 @@ More examples: [`examples/requests.md`](examples/requests.md).
 
 | Path | What |
 |------|------|
-| `copilot/agent.py` | Bedrock tool-use loop (`AnthropicBedrockMantle`) |
+| `copilot/agent.py` | Bedrock tool-use loop (`AnthropicBedrock`) |
 | `copilot/tools.py` | Tool schemas the model calls + dispatch |
 | `copilot/catalog.py` | Golden-path catalog + the right-sizing engine |
 | `copilot/cost.py` | Cost estimate (Infracost if present, else static table) |
@@ -178,8 +187,8 @@ the approval gate.
 | Env var | Default | Notes |
 |---------|---------|-------|
 | `AWS_REGION` | `us-east-1` | Bedrock region |
-| `BEDROCK_MODEL` | `anthropic.claude-sonnet-5` | `anthropic.` prefix required |
-| `GITOPS_REPO` | _(unset)_ | `owner/repo` for `--open-pr` |
+| `BEDROCK_MODEL` | `us.anthropic.claude-sonnet-4-6` | `anthropic.` is added when missing |
+| `GITOPS_REPO` | _(unset)_ | `owner/repo` for `--open-pr` of the Terraform flow. idp-platform is refused |
 | `IDP_PLATFORM_DIR` | _(unset)_ | Clean idp-platform checkout the adapter reads rules from |
 | `IDP_GITHUB_TOKEN` | _(unset)_ | Token for the adapter's `--open-pr`, contents and pull requests on idp-platform only |
 | `IDP_STATUS_URL`, `IDP_STATUS_TOKEN` | _(unset)_ | Status API address and the team's token |
