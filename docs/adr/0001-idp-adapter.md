@@ -61,6 +61,7 @@ GitHub decides the approval, not the copilot. The approver must be a code owner 
 - A service asked for here gets the catalog entity of the Backstage web service template. The deploy template cannot pick it, because that entity has no repository annotation.
 - The image must come from the repository named after the team and the service, or be the platform's reference app.
 - Prices are read by hand into `data/idp-prices.yaml`, and the estimate says so once they are 90 days old. The Cloud SQL prices are marked unconfirmed because the page did not name the region.
+- The platform shows the same estimate on its Status tab from its own copy of the table. The platform-drift job fails when the two copies differ, so a price is changed in both. It also fails when our catalog entities lack a field or link that the Backstage templates write.
 - The cost center comes from `data/idp.yaml` until the platform catalog holds it.
 - The web page in `web/` does not offer the adapter, because it has no sign-in.
 - The abuse suite for acceptance scenario B9 is separate work.

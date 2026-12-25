@@ -102,6 +102,7 @@ workloads:
       unpriced:
         - logs, load balancer capacity and data transfer, which depend on use
         - the shared load balancer and network endpoints, which the platform pays for
+        - storage of the image copy in the cloud's own registry
   azure:
     database:
       common: []
@@ -130,6 +131,7 @@ workloads:
       unpriced:
         - requests, logs and data transfer, which depend on use
         - the shared Container Apps environment, which the platform pays for
+        - storage of the image copy in the cloud's own registry
   gcp:
     database:
       common:
@@ -159,3 +161,4 @@ workloads:
         - {label: 2 GiB memory, price: gcp-run-memory, quantity: [2, 2628000], only_when_busy: true}
       unpriced:
         - requests, logs and data transfer, which depend on use
+        - storage of the image copy in the cloud's own registry

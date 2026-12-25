@@ -15,6 +15,8 @@ from .request import Request
 from .session import Session
 
 PLATFORM_REPO = "jordann6/idp-platform"
+# One page for every web service, linked by the Backstage templates too.
+RUNBOOK = f"https://github.com/{PLATFORM_REPO}/blob/main/docs/runbooks/webservice.md"
 NUMBER = re.compile(r"[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?")
 KINDS = {"database": "Database", "webservice": "WebService"}
 
@@ -62,6 +64,7 @@ metadata:
     backstage.io/source-location: url:https://github.com/{PLATFORM_REPO}/tree/main/claims/{s.team}/
     platform.jordandesigns.io/claim: {claim}
     platform.jordandesigns.io/cloud: {cloud}
+    platform.jordandesigns.io/size: {r.size}
 """
 
 
@@ -110,6 +113,9 @@ def _webservice(r: Request, s: Session, cloud: str, path: str) -> tuple[str, str
     entity = _entity_head(r, s, cloud, path, "Component", "Web service") + f"""\
     platform.jordandesigns.io/visibility: {r.visibility}
     platform.jordandesigns.io/requested-by: {s.user}
+  links:
+    - url: {RUNBOOK}
+      title: Runbook
   tags:
     - webservice
     - {cloud}
