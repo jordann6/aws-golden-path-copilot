@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
 
 # Runs code from the pull request, so it holds no secret and can only read.
 permissions:
@@ -22,3 +24,27 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install --quiet -r requirements.txt
       - run: .venv/bin/python -m pytest -q
+
+  # Our copies of the platform's contracts and settings against its main
+  # branch. The weekly run is there because a change on the platform's side
+  # starts nothing here.
+  platform-drift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: jordann6/idp-platform
+          ref: main
+          path: .idp-platform
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet -r requirements.txt
+      - run: .venv/bin/python -m pytest -q tests/idp/test_platform_drift.py
+        env:
+          IDP_PLATFORM_DIR: ${{ github.workspace }}/.idp-platform

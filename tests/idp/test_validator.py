@@ -22,7 +22,8 @@ def with_check(name, status, result):
 def test_fakes_match_the_contract():
     assert matches("validate-claim", example("validate-claim.refused.json"))
     assert matches("validate-claim", valid_report(CLAIM))
-    assert matches("validate-claim", with_check("image-signature", "skipped", "valid"))
+    assert matches("validate-claim", with_check("image-signature", "skipped", "valid-offline"))
+    assert not matches("validate-claim", with_check("image-signature", "skipped", "valid"))
     assert matches("validate-claim", with_check("policy", "error", "error"))
 
 
@@ -109,11 +110,20 @@ def test_a_hung_validator_is_stopped_with_its_children(ask, platform):
 
 
 def test_valid_offline_is_refused(ask, platform, monkeypatch):
-    # Also once the schema copy knows this result, so the schema is bypassed.
     from copilot.idp import validator
-    report = with_check("image-signature", "skipped", "valid-offline")
-    platform.answers(report, 0)
+    report = {**example("validate-claim.valid-offline.json"), "files": [CLAIM]}
+    platform.answers(report, 3)
+    answer = ask()
+    assert (answer.kind, answer.rule, answer.proposal) == ("refused", "validate-claim", None)
+    assert "did not check the image signature" in answer.message
+    # The result and the exit code must agree.
+    for other in (0, 1, 2):
+        platform.answers(report, other)
+        assert ask().rule == "validate-claim"
+    platform.answers(valid_report(CLAIM), 3)
     assert ask().rule == "validate-claim"
+    # Nor does it pass if the schema ever loosens.
+    platform.answers(report, 0)
     monkeypatch.setattr(validator, "matches", lambda *a: True)
     assert ask().rule == "validate-claim"
     platform.answers({**valid_report(CLAIM), "result": "valid-offline"}, 0)
