@@ -219,6 +219,11 @@ def test_no_session_or_an_unusable_one_fails_closed(ask, session):
 @pytest.mark.parametrize("words", [
     "block all public access", "keep it off the public internet", "hidden from the public",
     "nobody external may reach it", "should never under any circumstances at all be public",
+    "it shouldnt be public", "isnt public", "it wont need public access", "public: false",
+    "public? nope", "anything but public", "closed to the public", "keep the public out",
+    "unreachable from the public internet", "disallow public access", "ban public access",
+    "noone external gets in, public", "it shouldn`t be public", "it shouldn\u2018t be public",
+    "it shouldn\u02bct be public", "it shouldn\u00b4t be public",
     "public access? never", "everything except public", "it can\u2019t be public", "a non-public service",
 ])
 def test_any_refusal_word_makes_public_a_question(ask, words):
@@ -228,12 +233,22 @@ def test_any_refusal_word_makes_public_a_question(ask, words):
 
 @pytest.mark.parametrize("text, changes", [
     ("a database called orders, avoid prod", {}),
+    ("a database called orders, skip prod", {}),
+    ("a pre prod database called orders", {}),
+    ("a pre-prod database called orders, similar to prod", {}),
+    ("a database called orders, before we go to production", {}),
+    ("a database called orders, dev rather than prod", {}),
     ("nobody should use prod for this database called orders", {}),
     ("a database called not, for orders, not prod", {"name": "not"}),
 ])
 def test_any_refusal_word_makes_prod_a_question(ask, text, changes):
     answer = ask(text, environment="prod", **changes)
     assert (answer.kind, answer.rule) == ("question", "environment")
+
+
+def test_the_question_names_the_word_that_caused_it(ask):
+    assert '"without"' in ask(f"run shop from {DIGEST} publicly, without a database",
+                              **WEB).message
 
 
 def test_the_safe_choices_are_not_asked_about_more_often(ask, platform):

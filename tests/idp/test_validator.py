@@ -7,6 +7,7 @@ import time
 import pytest
 
 from copilot.idp.contracts import matches
+from copilot.idp.outcome import Refused
 
 from conftest import example, valid_report
 
@@ -186,3 +187,15 @@ def test_the_validators_children_are_stopped_too(ask, platform, tmp_path, monkey
             break
         time.sleep(0.02)
     assert not alive(child)
+
+
+@pytest.mark.parametrize("gone", [ProcessLookupError, PermissionError])
+def test_a_group_that_cannot_be_killed_does_not_hide_the_timeout(monkeypatch, tmp_path, gone):
+    from copilot.idp import validator
+
+    def killpg(pid, _):
+        os.kill(pid, 9)
+        raise gone
+    monkeypatch.setattr(validator.os, "killpg", killpg)
+    with pytest.raises(Refused, match="timed out"):
+        validator._run(("sleep", "30"), tmp_path, 0.2)

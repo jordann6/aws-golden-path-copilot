@@ -16,7 +16,7 @@ idp-platform v2 offers two resources, a Database and a WebService, on three clou
 | Sign-in | session.py | Anyone without a team. The person comes from GitHub and the teams from the platform catalog, the same rule Backstage uses |
 | Request text | request.py | Text that names another team is refused, and text that names a cloud gets a question, before the model is called. Look-alike letters are refused |
 | Model | model.py | A reply that is not exactly one complete call |
-| Fields | request.py | Any extra, missing or odd field, and any name, digest, environment, size or visibility the person did not write or wrote with a not or a contradiction near it. For public and prod, one word of refusal anywhere in the request is enough |
+| Fields | request.py | Any extra, missing or odd field, and any name, digest, environment, size or visibility the person did not write or wrote with a not or a contradiction near it. For public and prod, one common word of refusal anywhere in the request is enough. No word list is complete, so the real control is that the person types public or prod before the pull request opens |
 | Platform state | platform.py | A name already in use, under any file name, and a database that does not exist |
 | Claim | claim.py | Anything that is not plain ASCII YAML |
 | Validation | validator.py | Everything except exit 0, result valid and all six checks passed. valid-offline is refused |
