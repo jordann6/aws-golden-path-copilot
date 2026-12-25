@@ -23,7 +23,7 @@ from .platform import Platform
 from .safe import child_env, read_json
 
 CHECKS = ("parse", "schema", "context", "pairing", "policy", "image-signature")
-RESULTS = {0: "valid", 1: "refused", 2: "error"}
+RESULTS = {0: "valid", 1: "refused", 2: "error", 3: "valid-offline"}
 TIMEOUT_SECONDS = 300
 MAX_OUTPUT = 1024 * 1024
 # The lock file in the same commit pins every package by its hash.
@@ -88,6 +88,9 @@ def validate(platform: Platform, team: str, files: dict[str, str], claim: str,
                    for f in report["findings"][:10]]
         raise Refused(clean(report["findings"][0]["rule"], 80) if reasons else "validate-claim",
                       "The platform refused the claim. " + " | ".join(reasons or ["No rule given."]))
+    if code == 3:
+        # This module never asks for an offline run, so it is not a pass here.
+        raise _not_judged("the validator ran offline and did not check the image signature")
     states = [(c["name"], c["status"]) for c in report["checks"]]
     missing = [name for name in CHECKS if (name, "pass") not in states]
     if code != 0 or missing or len(states) != len(CHECKS):
