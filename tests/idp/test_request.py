@@ -246,6 +246,19 @@ def test_any_refusal_word_makes_prod_a_question(ask, text, changes):
     assert (answer.kind, answer.rule) == ("question", "environment")
 
 
+@pytest.mark.parametrize("mark", ["`{}`", "\u2018{}\u2019", "'{}'", "\u00b4{}\u00b4"])
+def test_quotes_around_a_word_do_not_hide_it(ask, mark):
+    staging, no, internal = mark.format("staging"), mark.format("not"), mark.format("internal")
+    assert ask(f"a {staging} database called orders", environment="staging").kind == "proposal"
+    assert ask(f"run shop from {DIGEST}, {internal}", **{**WEB, "visibility": "internal"}).rule != "visibility"
+    assert ask(f"a database called orders, {no} staging", environment="staging").rule == "environment"
+    assert ask(f"run shop from {DIGEST}, it should {no} be public", **WEB).rule == "visibility"
+
+
+def test_a_polite_request_for_prod_is_not_a_refusal(ask):
+    assert ask("I'd like a prod database called orders", environment="prod").kind == "proposal"
+
+
 def test_the_question_names_the_word_that_caused_it(ask):
     assert '"without"' in ask(f"run shop from {DIGEST} publicly, without a database",
                               **WEB).message

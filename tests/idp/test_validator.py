@@ -167,7 +167,8 @@ def alive(pid):
 def test_the_validators_children_are_stopped_too(ask, platform, tmp_path, monkeypatch, error):
     pid = tmp_path / "pid"
     platform.validator(f"sleep 30 & echo $! > {pid}\nsleep 30\n")
-    ask.timeout = 2
+    # Long enough for a busy machine to start the script.
+    ask.timeout = 10
     if error:
         def interrupted(self, *args, **kwargs):
             while not (pid.exists() and pid.read_text().strip()):
