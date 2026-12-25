@@ -53,6 +53,13 @@ WORDS = {
                    "external", "externally")},
 }
 NEGATIONS = ("not", "never", "no", "non", "without", "nor", "neither", "cannot", "instead")
+# These two reach real users, so one word of refusal anywhere in the request
+# makes them a question. Asking once too often is the cheaper mistake.
+RISKY = ("public", "prod")
+REFUSALS = re.compile(
+    r"not|never|no|non|none|nobody|nothing|nowhere|without|nor|neither|cannot|cant|dont|instead|"
+    r"off|away|except|unless|hid(?:e|es|den|ing)|(?:block|avoid|prevent|disable|forbid|restrict|"
+    r"den(?:y|ie)|stop|exclud|remov|refus)\w*|.*n't|(?:non|no|not)-.*")
 CLOUD_WORDS = re.compile(
     r"\b(aws|amazon|azure|microsoft|gcp|google|rds|aurora|ecs|fargate|cloud[ -]?sql|"
     r"cloud[ -]?run|container[ -]apps?|flexible[ -]server)\b")
@@ -159,9 +166,10 @@ def _name(value: str | None, text: str, what: str) -> str:
 
 def _own_words(text: str, names: tuple[str | None, ...]) -> list[str]:
     """The person's words without image references, addresses and the names they
-    gave, so public.ecr.aws or a database called prod states nothing."""
+    gave, so public.ecr.aws or a database called prod states nothing. A name that is
+    itself a word of refusal stays, so it cannot hide one."""
     text = re.sub(r"\S*\.\S*/\S*|\S*sha256:\S*", " ", text.lower().replace("\u2019", "'"))
-    return [w for w in re.findall(r"[a-z0-9'-]+", text) if w not in names]
+    return [w for w in re.findall(r"[a-z0-9'-]+", text) if w not in names or REFUSALS.fullmatch(w)]
 
 
 def _choice(field: str, value: str | None, words: list[str], default: str | None, ask: str) -> str:
@@ -177,7 +185,7 @@ def _choice(field: str, value: str | None, words: list[str], default: str | None
                     raise Question(field, ask)
     if not stated and default is not None and value in (None, default):
         return default
-    if stated != {value}:
+    if stated != {value} or (value in RISKY and any(REFUSALS.fullmatch(w) for w in words)):
         raise Question(field, ask)
     return value
 

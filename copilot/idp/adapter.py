@@ -13,7 +13,7 @@ from .claim import KINDS, health_path, paths, render
 from .outcome import Question, Refused
 from .platform import Platform
 from .pull_request import Proposal, PullRequests, digest
-from .request import Request, check, check_text, read_text
+from .request import RISKY, Request, check, check_text, read_text
 from .session import Session, require, settings
 from .status import StatusClient, describe
 from .validator import TIMEOUT_SECONDS, Report, validate
@@ -28,6 +28,7 @@ class Answer:
     message: str
     rule: str | None = None
     proposal: Proposal | None = None
+    confirm: str = "yes"  # what the person types to open the pull request
 
 
 class Adapter:
@@ -79,7 +80,9 @@ class Adapter:
             validated=digest(files))
         message = f"{proposal.title}\n\n{proposal.body}"
         return Answer("proposal", f"{message}\n\n{APPROVAL_NOTE}" if approval else message,
-                      proposal=proposal)
+                      proposal=proposal,
+                      confirm=" ".join(v for v in (request.visibility, request.environment)
+                                       if v in RISKY) or "yes")
 
 
 def submit(answer: Answer, pull_requests: PullRequests) -> Answer:

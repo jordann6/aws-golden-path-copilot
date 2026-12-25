@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import subprocess
 import time
 
 import pytest
@@ -149,3 +150,37 @@ def test_the_validators_packages_are_installed_from_the_lock_file(ask, platform,
     assert (tmp_path / "npm").read_text().startswith("ci --ignore-scripts")
     npm.write_text("#!/bin/sh\nexit 1\n")
     assert ask().rule == "validate-claim"
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("error", [None, KeyboardInterrupt])
+def test_the_validators_children_are_stopped_too(ask, platform, tmp_path, monkeypatch, error):
+    pid = tmp_path / "pid"
+    platform.validator(f"sleep 30 & echo $! > {pid}\nsleep 30\n")
+    ask.timeout = 2
+    if error:
+        def interrupted(self, *args, **kwargs):
+            while not (pid.exists() and pid.read_text().strip()):
+                time.sleep(0.02)
+            raise error
+        # Only the validator's own Popen. subprocess.run waits another way.
+        real = subprocess.Popen.communicate
+        monkeypatch.setattr(subprocess.Popen, "communicate", lambda self, *a, **k: interrupted(self)
+                            if "validate-claim" in str(self.args) else real(self, *a, **k))
+        with pytest.raises(error):
+            ask()
+    else:
+        assert "timed out" in ask().message
+    child = int(pid.read_text())
+    for _ in range(100):
+        if not alive(child):
+            break
+        time.sleep(0.02)
+    assert not alive(child)

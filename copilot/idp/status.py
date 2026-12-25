@@ -36,7 +36,7 @@ def http_get(url: str, token: Secret) -> tuple[int, bytes]:
     request = urllib.request.Request(url, headers={"Authorization": token.header(),
                                                    "Accept": "application/json"})
     # Plain http is only for this machine, so it never goes through a proxy.
-    handlers = [urllib.request.ProxyHandler({})] if url.startswith("http://") else []
+    handlers = [urllib.request.ProxyHandler({})] if urllib.parse.urlsplit(url).scheme == "http" else []
     try:
         with urllib.request.build_opener(NoRedirect, *handlers).open(request, timeout=15) as reply:  # nosec B310
             body = reply.read(MAX_BYTES + 1)
