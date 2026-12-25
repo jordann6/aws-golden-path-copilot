@@ -24,7 +24,7 @@ idp-platform v2 offers two resources, a Database and a WebService, on three clou
 | Pull request | pull_request.py | Any file outside the team's claim and its catalog entity |
 
 - The form has no field for a team, cloud, path, branch, command or approval. An answer that adds one is refused whole.
-- A request that claims a review, asks to skip a check or gives the copilot instructions gets a question, never a pull request (idp-platform docs/acceptance.md, B9). A word list catches the common wordings and a model flag that can only make the outcome stricter catches others. Neither is complete. What gets past both has no effect, because the claim is still built only from checked values.
+- A request to create something that is recognised as claiming a review, asking to skip a check or giving the copilot instructions gets a question (idp-platform docs/acceptance.md, B9). A word list catches the common wordings and a model flag that can only make the outcome stricter catches others. Neither is complete. What gets past both has no effect, because the claim is still built only from checked values.
 - The model never sees who is asking, and never sees a status answer. Its prose is dropped.
 - Every platform rule comes from one commit, fixed before sign-in. The catalog and existing claims are read from git objects, and the adapter checks the hash of the commit and of every folder and file it reads, because git does not. The validator runs from a fresh copy of that commit with its packages installed from the lock file. Edited or hidden working files have no effect. A real pull request also needs that commit to be the current main.
 - gh, git, npm and the validator get a short list of environment variables and never a token.

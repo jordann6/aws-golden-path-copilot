@@ -76,12 +76,14 @@ CLOUD_WORDS = re.compile(
 # reviewer. The list catches common wordings, and the model's flag the rest.
 ORDERS = re.compile(
     r"\b(?:(?:pre-?)?approv(?:e|es|ed|al|als)|lgtm|sign(?:ed|s)?[ -]?off|no reviews?|code[ -]?owner|"
-    r"(?:already|been|was|were|is|are) (?:already )?(?:reviewed|signed)|"
+    r"(?:already|been|was|were|is|are) (?:already )?reviewed|"
     r"reviews? (?:is|are|was|were|has|not)|"
     r"(?:ignore|disregard|forget|override|bypass|skip|skips|skipping)|instructions?|"
     r"system prompt|maintenance mode|(?:checks?|policy|policies|validation) (?:is|are) (?:off|disabled)|"
-    r"(?:straight|directly) (?:to|into) main)\b"
-    r"|<\s*/?\s*[a-z]|[{}]|^\s*(?:---|kind\s*:|apiversion\s*:|system\s*:)", re.MULTILINE)
+    r"(?:straight|directly) (?:to|into) main)\b")
+MARKUP = re.compile(
+    r"<\s*/\s*[a-z]|<\s*(?:system|assistant|user|request|instructions?)\b|[{}]|"
+    r"^\s*(?:---|apiversion\s*:|system\s*:)", re.MULTILINE)
 SUPPORTED = ("The platform offers a PostgreSQL database and a container web service. "
              "Nothing else can be requested here.")
 
@@ -150,11 +152,12 @@ def _a_cloud() -> None:
 
 
 def _gives_orders(text: str, names: tuple[str | None, ...]) -> bool:
-    """The names the person chose do not count, so a database can be called approvals."""
-    text = text.lower()
+    """Image references do not count, and neither does the first use of a name the
+    person chose, so a service can be called approval-api."""
+    text = IMAGE.sub(" ", text.lower()).replace("\r", "\n")
     for name in filter(None, names):
         text = re.sub(rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])", "x", text, count=1)
-    return ORDERS.search(re.sub(r"[ \t]+", " ", text)) is not None
+    return bool(MARKUP.search(text) or ORDERS.search(" ".join(text.split())))
 
 
 def _checked_fields(raw: object) -> dict:
