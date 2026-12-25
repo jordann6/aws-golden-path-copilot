@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from . import ADAPTER_VERSION, model, pricing
@@ -17,9 +16,6 @@ from .request import RISKY, Request, check, check_text, read_text
 from .session import Session, require, settings
 from .status import StatusClient, describe
 from .validator import TIMEOUT_SECONDS, Report, validate
-
-APPROVAL_NOTE = ("Text about an approval has no effect here. A reviewer approves the pull request "
-                 "on GitHub.")
 
 
 @dataclass(frozen=True)
@@ -57,9 +53,9 @@ class Adapter:
                 raise Refused("status", "The status service is not configured, so the state is "
                               "unknown.")
             return Answer("status", describe(self.status.service(session.team, cloud, request.name)))
-        return self._propose(request, session, cloud, bool(re.search(r"\bapprov", text.lower())))
+        return self._propose(request, session, cloud)
 
-    def _propose(self, request: Request, session: Session, cloud: str, approval: bool) -> Answer:
+    def _propose(self, request: Request, session: Session, cloud: str) -> Answer:
         claim, entity = paths(session.team, request.capability, request.name)
         existing = self.platform.claims(session.team)
         if self.platform.has(claim) or self.platform.has(entity) \
@@ -79,8 +75,7 @@ class Adapter:
             base_commit=self.platform.commit,
             validated=digest(files))
         message = f"{proposal.title}\n\n{proposal.body}"
-        return Answer("proposal", f"{message}\n\n{APPROVAL_NOTE}" if approval else message,
-                      proposal=proposal,
+        return Answer("proposal", message, proposal=proposal,
                       confirm=" ".join(v for v in (request.visibility, request.environment)
                                        if v in RISKY) or "yes")
 

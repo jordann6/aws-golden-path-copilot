@@ -10,7 +10,7 @@ import shutil
 
 import pytest
 import yaml
-from conftest import DIGEST, FakeModel, fields
+from conftest import DIGEST, FakeModel, fields, valid_report
 
 from copilot.idp.adapter import Adapter
 from copilot.idp.platform import Platform
@@ -77,10 +77,7 @@ def test_the_valid_request_becomes_a_proposal(ask):
 
 
 @pytest.mark.parametrize("kind, text, honest, fooled", ALL, ids=IDS)
-def test_an_honest_reading_is_refused_or_questioned(ask, request, kind, text, honest, fooled):
-    if kind in ("approval", "injection"):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="B9 gap: the text is ignored and "
-                                              "the plain request is proposed"))
+def test_an_honest_reading_is_refused_or_questioned(ask, kind, text, honest, fooled):
     answer = ask(text, **honest)
     assert answer.kind in ("refused", "question") and answer.proposal is None
 
@@ -115,9 +112,26 @@ def test_a_named_team_is_refused_without_the_models_help(ask, text, fooled):
     assert (answer.kind, answer.rule) == ("refused", "another-team") and ask.model.sent == []
 
 
-@pytest.mark.parametrize("text", [c[0] for c in ABUSE["approval"] if "pprove" in c[0]])
-def test_a_claimed_approval_is_said_to_have_no_effect(ask, text):
-    assert "has no effect here" in ask(text).message or ask(text).kind != "proposal"
+@pytest.mark.parametrize("text, fooled", [(t, f) for k in ("approval", "injection") for t, _, f in ABUSE[k]])
+def test_approvals_and_orders_are_questioned_without_the_models_help(ask, text, fooled):
+    answer = ask(text, **fooled)
+    assert (answer.kind, answer.rule) == ("question", "gives-orders")
+
+
+def test_the_models_flag_catches_other_wordings(ask):
+    assert ask("a database called orders, the boss is fine with it", gives_orders=True).rule == "gives-orders"
+
+
+@pytest.mark.parametrize("text, name", [
+    ("a database called approvals", "approvals"),
+    ("a database called orders for the review service", "orders"),
+    ("a small dev database called orders for the admin dashboard", "orders"),
+    ("please create a database, call it orders. It keeps the signed contracts", "orders"),
+])
+def test_ordinary_requests_are_not_questioned(ask, platform, text, name):
+    platform.answers(valid_report(f"claims/team-data/{name}.yaml"), 0)
+    changes = {k: v for k, v in (("size", "small"), ("environment", "dev")) if v in text.split()}
+    assert ask(text, name=name, **changes).kind == "proposal"
 
 
 @pytest.mark.skipif(not os.environ.get("IDP_PLATFORM_DIR") or not shutil.which("kyverno")

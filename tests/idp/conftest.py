@@ -106,7 +106,8 @@ def session():
 def fields(**changes):
     base = {"action": "create", "capability": "database", "name": "orders", "environment": None,
             "size": None, "visibility": None, "database": None, "image_digest": None,
-            "names_another_team": False, "names_a_cloud": False, "asks_for_more": False}
+            "names_another_team": False, "names_a_cloud": False, "asks_for_more": False,
+            "gives_orders": False}
     return {**base, **changes}
 
 
