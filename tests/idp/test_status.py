@@ -127,3 +127,10 @@ def test_a_network_failure_and_missing_settings(ask):
             StatusClient(url, token)
     answer = ask("status of shop", action="status", capability="webservice", name="shop")
     assert (answer.kind, answer.rule) == ("refused", "status")
+
+
+@pytest.mark.parametrize("state", ["ok", "progressing", "failed"])
+def test_a_signal_without_a_time_keeps_its_state(state):
+    answer = example("status-service.failed-release.json")
+    answer["signals"]["infrastructure"].update(state=state, observedAt=None)
+    assert f"Infrastructure: {state} (time not known)" in describe(answer)

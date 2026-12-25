@@ -127,6 +127,8 @@ def test_valid_offline_is_refused(ask, platform, monkeypatch):
     platform.answers(report, 0)
     monkeypatch.setattr(validator, "matches", lambda *a: True)
     assert ask().rule == "validate-claim"
+    platform.answers(with_check("image-signature", "skipped", "valid"), 0)
+    assert ask().rule == "validate-claim"
     platform.answers({**valid_report(CLAIM), "result": "valid-offline"}, 0)
     assert ask().rule == "validate-claim"
 

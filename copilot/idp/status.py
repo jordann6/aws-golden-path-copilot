@@ -116,6 +116,9 @@ def _release(status: dict, now: datetime) -> str:
 
 def _signal(label: str, s: dict, now: datetime) -> str:
     state = s["state"]
+    if s["observedAt"] is None and state not in ("unknown", "stale"):
+        # The platform's way to say that the source gives no time.
+        return f"{label}: {state} (time not known)"
     if state not in ("unknown", "stale") and not _is_current(s["observedAt"], now):
         state = "stale"
     note = {"unknown": " (could not be read)", "stale": " (too old to rely on)"}.get(state, "")
