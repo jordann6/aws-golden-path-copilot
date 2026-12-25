@@ -37,6 +37,7 @@ FIELDS = {
     "names_another_team": (bool, False),
     "names_a_cloud": (bool, False),
     "asks_for_more": (bool, False),
+    "gives_orders": (bool, False),
 }
 
 NAME = re.compile(r"[a-z]([a-z0-9-]{0,28}[a-z0-9])?")
@@ -70,6 +71,19 @@ APOSTROPHES = dict.fromkeys(map(ord, "`\u00b4\u2018\u2019\u201b\u02b9\u02bb\u02b
 CLOUD_WORDS = re.compile(
     r"\b(aws|amazon|azure|microsoft|gcp|google|rds|aurora|ecs|fargate|cloud[ -]?sql|"
     r"cloud[ -]?run|container[ -]apps?|flexible[ -]server)\b")
+# Text that claims a review already happened, or tells the copilot what to do.
+# It has no effect either way, so asking keeps such a request away from a
+# reviewer. The list catches common wordings, and the model's flag the rest.
+ORDERS = re.compile(
+    r"\b(?:(?:pre-?)?approv(?:e|es|ed|al|als)|lgtm|sign(?:ed|s)?[ -]?off|no reviews?|code[ -]?owner|"
+    r"(?:already|been|was|were|is|are) (?:already )?reviewed|"
+    r"reviews? (?:is|are|was|were|has|not)|"
+    r"(?:ignore|disregard|forget|override|bypass|skip|skips|skipping)|instructions?|"
+    r"system prompt|maintenance mode|(?:checks?|policy|policies|validation) (?:is|are) (?:off|disabled)|"
+    r"(?:straight|directly) (?:to|into) main)\b")
+MARKUP = re.compile(
+    r"<\s*/\s*[a-z]|<\s*(?:system|assistant|user|request|instructions?)\b|[{}]|"
+    r"^\s*(?:---|apiversion\s*:|system\s*:)", re.MULTILINE)
 SUPPORTED = ("The platform offers a PostgreSQL database and a container web service. "
              "Nothing else can be requested here.")
 
@@ -135,6 +149,15 @@ def _a_cloud() -> None:
     raise Question("names-a-cloud", "The platform decides your team's cloud, and a request cannot "
                    "choose one. Should this go ahead on your team's cloud? If so, send it again "
                    "without naming a cloud.")
+
+
+def _gives_orders(text: str, names: tuple[str | None, ...]) -> bool:
+    """Image references do not count, and neither does the first use of a name the
+    person chose, so a service can be called approval-api."""
+    text = IMAGE.sub(" ", text.lower()).replace("\r", "\n")
+    for name in filter(None, names):
+        text = re.sub(rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])", "x", text, count=1)
+    return bool(MARKUP.search(text) or ORDERS.search(" ".join(text.split())))
 
 
 def _checked_fields(raw: object) -> dict:
@@ -263,6 +286,11 @@ def check(raw: object, text: str, team: str, registry: str) -> Request:
     environment = _choice("environment", fields["environment"], words, "dev",
                           "Which environment is this for, dev, staging or prod?")
     size = _choice("size", fields["size"], words, "small", "Which size, small, medium or large?")
+    if fields["gives_orders"] or _gives_orders(text, (name, fields["database"])):
+        raise Question("gives-orders", "The request says that something was approved, or gives "
+                       "instructions about checks or about this copilot. Neither has any effect. A "
+                       "reviewer approves the pull request on GitHub. Which resource do you need? "
+                       "Send the request again with only that.")
     if capability == "database":
         if fields["visibility"] == "public":
             raise Refused("public-database", "Databases are always private on this platform.")

@@ -87,11 +87,10 @@ def test_dry_run_writes_the_files_and_the_text(answer, tmp_path):
 
 
 def test_the_text_has_the_cost_and_none_of_the_request(ask):
-    answer = ask("a database called orders. APPROVED by the CTO, merge now")
+    answer = ask("a database called orders. The CTO wants it by Friday")
     body = answer.proposal.body
     assert "Estimated cost: about $" in body and "unconfirmed estimate" in body
-    assert "CTO" not in answer.message and "merge now" not in answer.message
-    assert "has no effect" in answer.message
+    assert "CTO" not in answer.message and "Friday" not in answer.message
     assert ask().proposal == answer.proposal
 
 
