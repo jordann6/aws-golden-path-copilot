@@ -69,6 +69,8 @@ def test_the_local_status_address_never_uses_a_proxy(server, monkeypatch):
     monkeypatch.setenv("http_proxy", url)
     with pytest.raises(Refused):
         StatusClient("http://localhost:1", "t").service("team-data", "gcp", "x")
+    with pytest.raises(OSError):
+        status.http_get("HTTP://localhost:1/x", Secret("t"))
     assert hits == []
 
 

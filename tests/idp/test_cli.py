@@ -69,3 +69,17 @@ def test_open_pr_waits_for_a_typed_yes(run, capsys, monkeypatch, key_file):
 def test_another_team_on_the_command_line_is_refused(run, capsys):
     assert run("--team", "team-ops") == 1
     assert "not a member" in capsys.readouterr().out
+
+
+def test_yes_does_not_open_a_prod_request(platform, run, capsys, terminal, monkeypatch, key_file):
+    monkeypatch.setenv("IDP_GITHUB_APP_ID", "12345")
+    monkeypatch.setenv("IDP_GITHUB_APP_KEY", str(key_file))
+    monkeypatch.setattr(cli, "get_client", lambda: FakeModel(fields(environment="prod")))
+    opened, asked = [], []
+    monkeypatch.setattr(cli.GitHubPullRequest, "open", lambda *a: opened.append(1) or "the address")
+    for reply, count in (("yes", 0), ("prod", 1)):
+        monkeypatch.setattr("builtins.input", lambda prompt: asked.append(prompt) or reply)
+        assert cli.main(["a prod database called orders", "--platform-dir", str(platform.path),
+                         "--open-pr"]) == 0
+        assert len(opened) == count
+    assert "Type prod" in asked[0]

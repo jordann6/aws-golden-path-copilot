@@ -10,6 +10,7 @@ checkout's own files.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -50,11 +51,16 @@ def _run(command: tuple[str, ...], folder: Path, timeout: float) -> tuple[int, b
         raise _not_judged(f"{Path(command[0]).name} could not be started") from None
     try:
         out, _ = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        # The tools it started hold the pipe open, so the whole group goes.
-        os.killpg(process.pid, signal.SIGKILL)
+    except BaseException as e:
+        # The tools it started hold the pipe open, so the whole group goes. Also
+        # on Ctrl-C, which does not reach a group of its own.
+        # The group can be gone already, or on macOS hold nothing we may signal.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-        raise _not_judged(f"{Path(command[0]).name} timed out") from None
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise _not_judged(f"{Path(command[0]).name} timed out") from None
+        raise
     return process.returncode, out
 
 

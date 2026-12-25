@@ -68,7 +68,8 @@ def main(argv: list[str] | None = None) -> int:
         return code
     if args.open_pr:
         try:
-            agreed = input("\nOpen this pull request? Type yes: ").strip().lower() == "yes"
+            agreed = input(f"\nOpen this pull request? Type {answer.confirm}: "
+                           ).strip().lower() == answer.confirm
         except EOFError:
             agreed = False
         if not agreed:

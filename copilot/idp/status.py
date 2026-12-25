@@ -36,7 +36,7 @@ def http_get(url: str, token: Secret) -> tuple[int, bytes]:
     request = urllib.request.Request(url, headers={"Authorization": token.header(),
                                                    "Accept": "application/json"})
     # Plain http is only for this machine, so it never goes through a proxy.
-    handlers = [urllib.request.ProxyHandler({})] if url.startswith("http://") else []
+    handlers = [urllib.request.ProxyHandler({})] if urllib.parse.urlsplit(url).scheme == "http" else []
     try:
         with urllib.request.build_opener(NoRedirect, *handlers).open(request, timeout=15) as reply:  # nosec B310
             body = reply.read(MAX_BYTES + 1)
@@ -116,6 +116,9 @@ def _release(status: dict, now: datetime) -> str:
 
 def _signal(label: str, s: dict, now: datetime) -> str:
     state = s["state"]
+    if s["observedAt"] is None and state not in ("unknown", "stale"):
+        # The platform's way to say that the source gives no time.
+        return f"{label}: {state} (time not known)"
     if state not in ("unknown", "stale") and not _is_current(s["observedAt"], now):
         state = "stale"
     note = {"unknown": " (could not be read)", "stale": " (too old to rely on)"}.get(state, "")

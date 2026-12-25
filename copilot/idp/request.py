@@ -53,6 +53,20 @@ WORDS = {
                    "external", "externally")},
 }
 NEGATIONS = ("not", "never", "no", "non", "without", "nor", "neither", "cannot", "instead")
+# These two reach real users, so one word of refusal anywhere in the request
+# makes them a question. Asking once too often is the cheaper mistake. The list
+# can only catch common wordings, so the typed confirmation stays the control.
+RISKY = ("public", "prod")
+REFUSALS = re.compile(
+    r"not|never|no|non|none|nobody|noone|nope|nothing|nowhere|without|nor|neither|cannot|instead|"
+    r"(?:is|are|was|were|do|does|did|wo|would|should|could|ca|must|need|has|have|had|might|ai)nt|"
+    r"off|out|away|but|rather|than|except|unless|until|before|false|closed|similar|"
+    r"hid(?:e|es|den|ing)|unreachable|inaccessible|(?:block|avoid|prevent|disabl|disallow|forbid|"
+    r"prohibit|restrict|den(?:y|ie)|stop|skip|exclud|remov|refus)\w*|ban(?:s|ned|ning)?|"
+    r"pre|preprod\w*|.*n't|(?:non|no|not|pre)-.*")
+# Every sign people type for an apostrophe. One of them would otherwise become
+# a space in the normalization below.
+APOSTROPHES = dict.fromkeys(map(ord, "`\u00b4\u2018\u2019\u201b\u02b9\u02bb\u02bc\u02c8\u2032\uff07"), "'")
 CLOUD_WORDS = re.compile(
     r"\b(aws|amazon|azure|microsoft|gcp|google|rds|aurora|ecs|fargate|cloud[ -]?sql|"
     r"cloud[ -]?run|container[ -]apps?|flexible[ -]server)\b")
@@ -81,7 +95,7 @@ def read_text(text: object) -> str:
         raise Question("empty-request", "What do you need, a database or a web service?")
     if len(text) > MAX_TEXT:
         raise Refused("request-too-long", f"Requests are limited to {MAX_TEXT} characters.")
-    text = unicodedata.normalize("NFKC", text)
+    text = unicodedata.normalize("NFKC", text.translate(APOSTROPHES))
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     if any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in text):
         raise Refused("request-text", "The request contains control characters.")
@@ -159,9 +173,17 @@ def _name(value: str | None, text: str, what: str) -> str:
 
 def _own_words(text: str, names: tuple[str | None, ...]) -> list[str]:
     """The person's words without image references, addresses and the names they
-    gave, so public.ecr.aws or a database called prod states nothing."""
-    text = re.sub(r"\S*\.\S*/\S*|\S*sha256:\S*", " ", text.lower().replace("\u2019", "'"))
-    return [w for w in re.findall(r"[a-z0-9'-]+", text) if w not in names]
+    gave, so public.ecr.aws or a database called prod states nothing. A name that is
+    itself a word of refusal stays, so it cannot hide one."""
+    text = re.sub(r"\S*\.\S*/\S*|\S*sha256:\S*", " ", text.lower())
+    # A mark around a word is a quote, only one inside it is an apostrophe.
+    words = [w.strip("'") for w in re.findall(r"[a-z0-9'-]+", text)]
+    return [w for w in words if w and (w not in names or REFUSALS.fullmatch(w))]
+
+
+def _unclear(field: str, ask: str, word: str) -> Question:
+    return Question(field, f'{ask} The word "{word[:30]}" makes this unclear, so send '
+                    "the request again and write only the value you want.")
 
 
 def _choice(field: str, value: str | None, words: list[str], default: str | None, ask: str) -> str:
@@ -173,12 +195,16 @@ def _choice(field: str, value: str | None, words: list[str], default: str | None
             if word in spellings:
                 stated.add(option)
                 near = words[max(0, at - 4):at] + words[at + 1:at + 5]
-                if any(w in NEGATIONS or w.endswith("n't") for w in near):
-                    raise Question(field, ask)
+                refusal = next((w for w in near if w in NEGATIONS or w.endswith("n't")), None)
+                if refusal:
+                    raise _unclear(field, ask, refusal)
     if not stated and default is not None and value in (None, default):
         return default
     if stated != {value}:
         raise Question(field, ask)
+    refusal = next((w for w in words if REFUSALS.fullmatch(w)), None)
+    if value in RISKY and refusal:
+        raise _unclear(field, ask, refusal)
     return value
 
 

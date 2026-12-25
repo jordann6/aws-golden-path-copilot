@@ -16,7 +16,7 @@ idp-platform v2 offers two resources, a Database and a WebService, on three clou
 | Sign-in | session.py | Anyone without a team. The person comes from GitHub and the teams from the platform catalog, the same rule Backstage uses |
 | Request text | request.py | Text that names another team is refused, and text that names a cloud gets a question, before the model is called. Look-alike letters are refused |
 | Model | model.py | A reply that is not exactly one complete call |
-| Fields | request.py | Any extra, missing or odd field, and any name, digest, environment, size or visibility the person did not write or wrote with a not or a contradiction near it |
+| Fields | request.py | Any extra, missing or odd field, and any name, digest, environment, size or visibility the person did not write or wrote with a not or a contradiction near it. For public and prod, one common word of refusal anywhere in the request is enough. No word list is complete, so the real control is that the person types public or prod before the pull request opens |
 | Platform state | platform.py | A name already in use, under any file name, and a database that does not exist |
 | Claim | claim.py | Anything that is not plain ASCII YAML |
 | Validation | validator.py | Everything except exit 0, result valid and all six checks passed. valid-offline is refused |
@@ -25,17 +25,17 @@ idp-platform v2 offers two resources, a Database and a WebService, on three clou
 
 - The form has no field for a team, cloud, path, branch, command or approval. An answer that adds one is refused whole.
 - The model never sees who is asking, and never sees a status answer. Its prose is dropped.
-- Every platform rule comes from one commit, fixed before sign-in. The catalog and existing claims are read from git objects, and the validator runs from a fresh copy of that commit with its packages installed from the lock file. Edited or hidden working files have no effect. A real pull request also needs that commit to be the current main.
+- Every platform rule comes from one commit, fixed before sign-in. The catalog and existing claims are read from git objects, and the adapter checks the hash of the commit and of every folder and file it reads, because git does not. The validator runs from a fresh copy of that commit with its packages installed from the lock file. Edited or hidden working files have no effect. A real pull request also needs that commit to be the current main.
 - gh, git, npm and the validator get a short list of environment variables and never a token.
 - Status answers become fixed sentences with states and digests only. The service's own text is never shown, and an answer for another team, cloud or name is refused. A service is called released only when the state is released, the confirmation is ready, the running image is the requested one and the answer is under five minutes old.
-- Dry run is the default. A real pull request needs `--open-pr`, the GitHub App below and a yes typed at a terminal after the cost is shown. The client refuses any GitHub operation that is not on its short list, and the list has no merge, review or branch update.
+- Dry run is the default. A real pull request needs `--open-pr`, the GitHub App below and a yes typed at a terminal after the cost is shown. A request for public or prod needs that word typed instead of yes. The client refuses any GitHub operation that is not on its short list, and the list has no merge, review or branch update.
 - Sending the same request twice returns the same pull request.
 
 The adapter follows the contracts of idp-platform ADR-0030, copied into `copilot/idp/schemas`. validate-claim is behind `validator.py` and the status API is behind `status.py`, so a change to either touches one file.
 
 ### GitHub access
 
-Pull requests are opened by a separate GitHub App, idp-platform-copilot, installed on idp-platform only. `github_app.py` signs a proof with the App's private key and exchanges it for a one hour token limited to that repository, contents write and pull requests write. The token is asked for after the yes, kept in memory and dropped afterwards. The key file must be the user's own regular file with mode 600. A personal token is refused, because it would carry a person's rights, which on this repository include skipping the review.
+Pull requests are opened by a separate GitHub App, idp-platform-copilot, installed on idp-platform only. `github_app.py` signs a proof with the App's private key and exchanges it for a one hour token limited to that repository, contents write and pull requests write. The token is asked for after the confirmation, kept in memory and dropped afterwards. The key file must be the user's own regular file with mode 600. A personal token is refused, because it would carry a person's rights, which on this repository include skipping the review.
 
 The author on GitHub is the App, so the body starts with `Copilot-Requester: <catalog name>`. That line is a claim made by the copilot and not proof. It must not be used to decide who may approve.
 

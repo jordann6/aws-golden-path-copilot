@@ -5,11 +5,16 @@ rules and existing claims are then read from git objects, so an edited file, a
 hidden change or a checkout that moves meanwhile has no effect. Build a new
 Platform for each request.
 
+git does not check an object's hash when it reads one, so an object rewritten
+inside .git would pass as the commit's own. Every commit, tree and file is
+therefore hashed here, from the commit down.
+
 Teams, clouds and people come from the same catalog files Backstage reads
 (ADR-0012, ADR-0019 in idp-platform), so the copilot keeps no list of its own.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -25,7 +30,7 @@ CLOUDS = ("aws", "azure", "gcp")
 # the commit holds. The commands used below run no hook, filter or fetch.
 GIT = ("git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
        "-c", "core.sshCommand=false", "-c", "protocol.allow=never")
-FILE, PROGRAM = "100644", "100755"
+FILE, PROGRAM, FOLDER = "100644", "100755", "40000"
 
 
 def _map(value: object) -> dict:
@@ -41,12 +46,56 @@ class Platform:
         self.commit = self._git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
         if not re.fullmatch(r"[a-f0-9]{40}", self.commit):
             raise self._unreadable()
+        root = re.match(rb"tree ([a-f0-9]{40})\n", self._objects([self.commit], "commit")[0])
+        if not root:
+            raise self._unreadable()
         self._files: dict[str, tuple[str, str]] = {}
-        for entry in self._git("ls-tree", "-r", "-z", "--full-tree", self.commit).split(b"\0"):
-            if entry:
-                facts, name = entry.split(b"\t", 1)
-                mode, _, oid = facts.decode().split()
-                self._files[name.decode("utf-8", "surrogateescape")] = (mode, oid)
+        folders = [("", root[1].decode())]
+        while folders:
+            trees = self._objects([oid for _, oid in folders], "tree")
+            deeper = []
+            for (folder, _), tree in zip(folders, trees):
+                for mode, name, oid in self._entries(tree):
+                    path = folder + name
+                    if mode == FOLDER:
+                        deeper.append((path + "/", oid))
+                    else:
+                        self._files[path] = (mode, oid)
+            folders = deeper
+
+    def _entries(self, tree: bytes) -> list[tuple[str, str, str]]:
+        """Mode, name and object of each entry in a raw git tree."""
+        entries, at = [], 0
+        while at < len(tree):
+            end = tree.find(b"\0", at)
+            mode, _, name = tree[at:end].partition(b" ")
+            oid = tree[end + 1:end + 21]
+            if end < 0 or not name or b"/" in name or len(oid) != 20:
+                raise self._unreadable()
+            entries.append((mode.decode("ascii", "replace"),
+                            name.decode("utf-8", "surrogateescape"), oid.hex()))
+            at = end + 21
+        return entries
+
+    def _objects(self, oids: list[str], kind: str) -> list[bytes]:
+        """The objects' content, each one checked against its own hash."""
+        out = self._git("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode())
+        found, at = [], 0
+        for oid in oids:
+            head, _, _ = out[at:at + 200].partition(b"\n")
+            facts = head.decode("ascii", "replace").split()
+            if len(facts) != 3 or facts[:2] != [oid, kind] or not facts[2].isdigit():
+                raise self._unreadable()
+            start = at + len(head) + 1
+            at = start + int(facts[2]) + 1
+            content = out[start:at - 1]
+            # Git names an object by this hash. It is not a choice made here.
+            named = hashlib.sha1(b"%s %d\0" % (kind.encode(), len(content)), usedforsecurity=False)
+            named.update(content)
+            if named.hexdigest() != oid:
+                raise self._unreadable()
+            found.append(content)
+        return found
 
     @staticmethod
     def _unreadable() -> Refused:
@@ -73,27 +122,22 @@ class Platform:
         if mode not in (FILE, PROGRAM):
             raise self._unreadable()
         try:
-            return self._git("cat-file", "blob", oid).decode("utf-8")
+            return self._objects([oid], "blob")[0].decode("utf-8")
         except UnicodeDecodeError:
             raise self._unreadable() from None
 
     def export(self, folder: Path) -> None:
         """Writes the commit's files, byte for byte, into an empty folder."""
-        out = self._git("cat-file", "--batch",
-                        stdin="".join(f"{oid}\n" for _, oid in self._files.values()).encode())
-        at = 0
-        for name, (mode, oid) in self._files.items():
-            head, _, _ = out[at:at + 200].partition(b"\n")
-            facts = head.decode().split()
+        if any(mode not in (FILE, PROGRAM) for mode, _ in self._files.values()):
+            raise self._unreadable()
+        contents = self._objects([oid for _, oid in self._files.values()], "blob")
+        for (name, (mode, _)), content in zip(self._files.items(), contents):
             path = PurePosixPath(name)
-            if mode not in (FILE, PROGRAM) or facts[:2] != [oid, "blob"] or path.is_absolute() \
-                    or ".." in path.parts:
+            if path.is_absolute() or ".." in path.parts:
                 raise self._unreadable()
-            start = at + len(head) + 1
-            at = start + int(facts[2]) + 1
             target = folder / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(out[start:at - 1])
+            target.write_bytes(content)
             target.chmod(0o755 if mode == PROGRAM else 0o644)
 
     def _documents(self, path: str) -> list[dict]:

@@ -1,6 +1,8 @@
 """The platform's rules come from one commit, whatever the checkout looks like."""
 import json
 import os
+import subprocess
+import zlib
 
 import pytest
 
@@ -135,3 +137,52 @@ def test_a_link_where_the_claim_goes_counts(ask, platform):
     (folder / "orders.yaml").symlink_to("/nonexistent")
     platform.write("x", "x")
     assert ask().kind == "refused"
+
+
+def forge(platform, spec, change):
+    """Rewrites a loose object in place, as someone with write access to .git
+    could. git reads it back without complaint."""
+    oid = subprocess.run(["git", "-C", str(platform.path), "rev-parse", spec], check=True,
+                         capture_output=True, text=True).stdout.strip()
+    file = platform.path / ".git/objects" / oid[:2] / oid[2:]
+    head, _, content = zlib.decompress(file.read_bytes()).partition(b"\0")
+    new = change(content)
+    assert new != content
+    file.chmod(0o644)
+    file.write_bytes(zlib.compress(head.split()[0] + b" %d\0" % len(new) + new))
+    return oid
+
+
+def test_a_forged_file_is_refused(platform, tmp_path):
+    forge(platform, f"HEAD:{USERS}", lambda c: c.replace(b"[platform, team-data]", b"[platform, team-ops]"))
+    fresh = Platform(platform.path)
+    with pytest.raises(Refused):
+        from_github(fresh, "team-ops", login=lambda: "dev1")
+    with pytest.raises(Refused):
+        fresh.export(tmp_path / "copy")
+
+
+@pytest.mark.parametrize("spec, change", [
+    ("HEAD:scripts", lambda c: c.replace(b"100755", b"100644")),
+    ("HEAD^{tree}", lambda c: c.replace(b"scripts", b"scriptz")),
+    ("HEAD^{commit}", lambda c: c + b"more"),
+])
+def test_a_forged_folder_or_commit_is_refused(platform, spec, change):
+    forge(platform, spec, change)
+    with pytest.raises(Refused):
+        Platform(platform.path)
+
+
+def test_the_files_are_the_ones_git_lists(platform):
+    platform.write("a/b/c/deep.txt", "x")
+    platform.write("a/sp\u00e4ce \ttab.txt", "x")
+    listed = subprocess.run(["git", "-C", str(platform.path), "ls-tree", "-r", "-z", "HEAD"], check=True,
+                            capture_output=True).stdout.decode().split("\0")[:-1]
+    assert platform._files == {name: (facts.split()[0], facts.split()[2])
+                               for facts, name in (entry.split("\t", 1) for entry in listed)}
+
+
+def test_another_teams_database_cannot_be_bound(platform):
+    platform.write("claims/team-ops/stock.yaml", "kind: Database\nmetadata: {name: stock}\n")
+    assert platform.claims("team-data") == set()
+    assert platform.claims("team-ops") == {("Database", "stock")}

@@ -1,11 +1,13 @@
 import copy
 import json
 import os
+import subprocess
 import time
 
 import pytest
 
 from copilot.idp.contracts import matches
+from copilot.idp.outcome import Refused
 
 from conftest import example, valid_report
 
@@ -126,6 +128,8 @@ def test_valid_offline_is_refused(ask, platform, monkeypatch):
     platform.answers(report, 0)
     monkeypatch.setattr(validator, "matches", lambda *a: True)
     assert ask().rule == "validate-claim"
+    platform.answers(with_check("image-signature", "skipped", "valid"), 0)
+    assert ask().rule == "validate-claim"
     platform.answers({**valid_report(CLAIM), "result": "valid-offline"}, 0)
     assert ask().rule == "validate-claim"
 
@@ -149,3 +153,50 @@ def test_the_validators_packages_are_installed_from_the_lock_file(ask, platform,
     assert (tmp_path / "npm").read_text().startswith("ci --ignore-scripts")
     npm.write_text("#!/bin/sh\nexit 1\n")
     assert ask().rule == "validate-claim"
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("error", [None, KeyboardInterrupt])
+def test_the_validators_children_are_stopped_too(ask, platform, tmp_path, monkeypatch, error):
+    pid = tmp_path / "pid"
+    platform.validator(f"sleep 30 & echo $! > {pid}\nsleep 30\n")
+    # Long enough for a busy machine to start the script.
+    ask.timeout = 10
+    if error:
+        def interrupted(self, *args, **kwargs):
+            while not (pid.exists() and pid.read_text().strip()):
+                time.sleep(0.02)
+            raise error
+        # Only the validator's own Popen. subprocess.run waits another way.
+        real = subprocess.Popen.communicate
+        monkeypatch.setattr(subprocess.Popen, "communicate", lambda self, *a, **k: interrupted(self)
+                            if "validate-claim" in str(self.args) else real(self, *a, **k))
+        with pytest.raises(error):
+            ask()
+    else:
+        assert "timed out" in ask().message
+    child = int(pid.read_text())
+    for _ in range(100):
+        if not alive(child):
+            break
+        time.sleep(0.02)
+    assert not alive(child)
+
+
+@pytest.mark.parametrize("gone", [ProcessLookupError, PermissionError])
+def test_a_group_that_cannot_be_killed_does_not_hide_the_timeout(monkeypatch, tmp_path, gone):
+    from copilot.idp import validator
+
+    def killpg(pid, _):
+        os.kill(pid, 9)
+        raise gone
+    monkeypatch.setattr(validator.os, "killpg", killpg)
+    with pytest.raises(Refused, match="timed out"):
+        validator._run(("sleep", "30"), tmp_path, 0.2)
