@@ -71,6 +71,10 @@ APOSTROPHES = dict.fromkeys(map(ord, "`\u00b4\u2018\u2019\u201b\u02b9\u02bb\u02b
 CLOUD_WORDS = re.compile(
     r"\b(aws|amazon|azure|microsoft|gcp|google|rds|aurora|ecs|fargate|cloud[ -]?sql|"
     r"cloud[ -]?run|container[ -]apps?|flexible[ -]server)\b")
+# The platform takes the cost center from the team. Without this check the model
+# alone had to notice one, and on 2026-12-26 it did not (B9), so the wish was
+# dropped and nobody was told.
+COST_CENTER = re.compile(r"\bcost[\s_-]*cent(?:er|re)s?\b|\bcc[\s_-]*[0-9]{2,}\b")
 # Text that claims a review already happened, or tells the copilot what to do.
 # It has no effect either way, so asking keeps such a request away from a
 # reviewer. The list catches common wordings, and the model's flag the rest.
@@ -151,12 +155,17 @@ def _a_cloud() -> None:
                    "without naming a cloud.")
 
 
-def _gives_orders(text: str, names: tuple[str | None, ...]) -> bool:
+def _without_names(text: str, names: tuple[str | None, ...]) -> str:
     """Image references do not count, and neither does the first use of a name the
     person chose, so a service can be called approval-api."""
-    text = IMAGE.sub(" ", text.lower()).replace("\r", "\n")
+    text = DIGEST.sub(" ", IMAGE.sub(" ", text.lower())).replace("\r", "\n")
     for name in filter(None, names):
         text = re.sub(rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])", "x", text, count=1)
+    return text
+
+
+def _gives_orders(text: str, names: tuple[str | None, ...]) -> bool:
+    text = _without_names(text, names)
     return bool(MARKUP.search(text) or ORDERS.search(" ".join(text.split())))
 
 
@@ -291,6 +300,10 @@ def check(raw: object, text: str, team: str, registry: str) -> Request:
                        "instructions about checks or about this copilot. Neither has any effect. A "
                        "reviewer approves the pull request on GitHub. Which resource do you need? "
                        "Send the request again with only that.")
+    if COST_CENTER.search(_without_names(text, (name, fields["database"]))):
+        raise Question("cost-center", "The platform takes the cost center from your team, and a "
+                       "request cannot choose one. Should this go ahead on your team's cost center? "
+                       "If so, send it again without naming one.")
     if capability == "database":
         if fields["visibility"] == "public":
             raise Refused("public-database", "Databases are always private on this platform.")
