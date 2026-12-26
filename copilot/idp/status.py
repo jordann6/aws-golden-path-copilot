@@ -121,7 +121,7 @@ def _signal(label: str, s: dict, now: datetime) -> str:
         return f"{label}: {state} (time not known)"
     if state not in ("unknown", "stale") and not _is_current(s["observedAt"], now):
         state = "stale"
-    note = {"unknown": " (could not be read)", "stale": " (too old to rely on)"}.get(state, "")
+    note = {"unknown": " (not confirmed)", "stale": " (too old to rely on)"}.get(state, "")
     return f"{label}: {state}{note}"
 
 

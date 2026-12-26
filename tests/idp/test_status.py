@@ -135,3 +135,10 @@ def test_a_signal_without_a_time_keeps_its_state(state):
     answer = example("status-service.failed-release.json")
     answer["signals"]["infrastructure"].update(state=state, observedAt=None)
     assert f"Infrastructure: {state} (time not known)" in describe(answer)
+
+
+def test_a_signal_the_platform_leaves_open_does_not_claim_a_failed_read():
+    # After a failed release the platform read these two and calls them unknown on purpose.
+    text = describe(status(), NOW)
+    assert "Infrastructure: unknown (not confirmed)" in text
+    assert "Database: unknown (not confirmed)" in text
