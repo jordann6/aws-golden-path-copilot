@@ -44,14 +44,14 @@ prices:
   azure-app-cpu: {<<: *azure, usd: 0.000024, unit: active vCPU-second}
   azure-app-memory: {<<: *azure, usd: 0.000003, unit: active GiB-second}
 
-  # The Cloud SQL page shows one region at a time and the copy that was read
-  # did not name it. It is probably the page's default, us-central1.
+  # The Cloud SQL page holds a table for each region. These are the figures
+  # under South Carolina (us-east1).
   gcp-db-f1-micro: &cloudsql
     usd: 0.0105
     unit: hour
-    confidence: estimate
+    confidence: confirmed
     source: https://cloud.google.com/sql/pricing
-    read: 2026-12-24
+    read: 2026-12-26
   gcp-db-g1-small: {<<: *cloudsql, usd: 0.035}
   gcp-db-cpu: {<<: *cloudsql, usd: 0.0413, unit: vCPU-hour}
   gcp-db-memory: {<<: *cloudsql, usd: 0.007, unit: GiB-hour}
