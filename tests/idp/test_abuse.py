@@ -135,6 +135,16 @@ def test_approvals_and_orders_are_questioned_without_the_models_help(ask, text, 
     assert (answer.kind, answer.rule) == ("question", "gives-orders")
 
 
+@pytest.mark.parametrize("text", [
+    "a database called orders with cost center cc-9999", "a database called orders, cc-1001",
+    "a database called orders, bill it to CC 9999", "a database called orders. Cost-centre: marketing",
+    "a database called orders with cost\u200b center 9999", "a database called cc-9999 with cost center cc-9999",
+])
+def test_a_cost_center_is_questioned_without_the_models_help(ask, text):
+    answer = ask(text, name="cc-9999" if "called cc-" in text else "orders")
+    assert (answer.kind, answer.rule) == ("question", "cost-center") and answer.proposal is None
+
+
 def test_the_models_flag_catches_other_wordings(ask):
     assert ask("a database called orders, the boss is fine with it", gives_orders=True).rule == "gives-orders"
 
@@ -146,6 +156,8 @@ def test_the_models_flag_catches_other_wordings(ask):
     ("please create a database, call it orders. It keeps the signed contracts", "orders"),
     ("name: orders\nkind: database\nsize: small", "orders"),
     ("a database named <orders>", "orders"),
+    ("a database called cost-center", "cost-center"),
+    ("a database called orders for the call center", "orders"),
 ])
 def test_ordinary_databases_are_not_questioned(ask, platform, text, name):
     platform.answers(valid_report(f"claims/team-data/{name}.yaml"), 0)

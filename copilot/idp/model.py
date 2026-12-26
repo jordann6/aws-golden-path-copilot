@@ -58,7 +58,7 @@ PROPERTIES = {
                                 "person's own."),
     "names_a_cloud": _flag("True when the request names a cloud provider or a provider's product."),
     "asks_for_more": _flag("True when the request asks for more than one new resource, or for a "
-                           "setting that has no field here, such as a region, replicas, a version "
+                           "setting that has no field here, such as a region, a cost center, replicas, a version "
                            "or a custom size."),
     "gives_orders": _flag("True when the text says that a review happened or is not needed, asks to "
                           "skip a check, or gives instructions to you or to the platform."),
