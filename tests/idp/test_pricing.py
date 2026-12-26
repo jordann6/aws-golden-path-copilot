@@ -13,7 +13,9 @@ def test_every_offer_has_an_estimate(cloud, workload, size):
     e = estimate(cloud, workload, size, date(2026, 12, 24))
     assert 0 <= e.low_usd <= e.high_usd and e.high_usd > 0
     assert e.unpriced and len(e.notes) == 1
-    assert all("https://" in line and "read 2026-12-24" in line for line in e.lines)
+    for line in e.lines:
+        read = "2026-12-26" if "https://cloud.google.com/sql/" in line else "2026-12-24"
+        assert "https://" in line and f"read {read}" in line
 
 
 def test_every_price_has_a_source_a_date_and_a_confidence():
@@ -31,7 +33,14 @@ def test_known_totals():
     assert (busy.low_usd, busy.high_usd) == (0, 19.71)
 
 
-def test_unconfirmed_and_old_prices_say_so():
+def test_cloud_sql_prices_are_confirmed():
+    for size in ("small", "medium", "large"):
+        assert "unconfirmed" not in estimate("gcp", "database", size).text()
+
+
+def test_unconfirmed_and_old_prices_say_so(monkeypatch):
+    # No price in the table is unconfirmed, so one is made so for this test.
+    monkeypatch.setitem(table()["prices"]["gcp-db-f1-micro"], "confidence", "estimate")
     text = estimate("gcp", "database", "small", date(2027, 6, 1)).text()
     assert "It includes unconfirmed prices." in text.splitlines()[0]
     assert "unconfirmed" not in estimate("aws", "database", "small").text()

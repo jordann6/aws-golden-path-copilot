@@ -39,6 +39,7 @@ def test_released_needs_the_state_the_confirmation_and_the_same_image():
     assert first(status("released", "ready", True)) == \
         "orders-api is released. The cloud confirmed the new revision is ready."
     assert "is unknown" in first(status("released", "ready"))
+    assert "is unknown" in first(status("released", "ready", runningDigest="sha256:" + "cd" * 32))
     for nothing in ({"requestedDigest": None}, {"requestedDigest": None, "runningDigest": None}):
         assert "is unknown" in first(status("released", "ready", **nothing))
     forced = status("released", "ready", True)
